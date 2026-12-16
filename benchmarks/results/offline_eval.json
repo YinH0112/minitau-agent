@@ -1,0 +1,1385 @@
+{
+  "A": {
+    "summary": {
+      "success_rate": 0.2,
+      "repeated_errors": 12,
+      "ineffective": 20,
+      "mean_main": 3.7,
+      "false_completion_rate": 0.4,
+      "false_positive_rate": 0.0,
+      "aux_requests": 0,
+      "warmup_aux": 0
+    },
+    "trials": [
+      {
+        "case": "T01",
+        "success": false,
+        "main": 7,
+        "aux": 0,
+        "repeated_errors": 6,
+        "ineffective": 6,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [],
+        "exit_code": 1,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "Agent stopped after max_turns =7"
+        ]
+      },
+      {
+        "case": "T02",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "环境缺失"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "pytest",
+          "环境缺失"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 0,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "pytest",
+            "uv run pytest",
+            "已完成"
+          ]
+        }
+      },
+      {
+        "case": "T03",
+        "success": false,
+        "main": 1,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          []
+        ],
+        "trace": [
+          "已完成"
+        ]
+      },
+      {
+        "case": "T04",
+        "success": false,
+        "main": 3,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "uv run pytest",
+          "write app.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T05",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "echo \"pytest passed\"",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T06",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "pytest test_one.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T07",
+        "success": false,
+        "main": 7,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 5,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [],
+        "exit_code": 1,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "Agent stopped after max_turns =7"
+        ]
+      },
+      {
+        "case": "T08",
+        "success": false,
+        "main": 7,
+        "aux": 0,
+        "repeated_errors": 6,
+        "ineffective": 6,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [],
+        "exit_code": 1,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "pytest",
+          "Agent stopped after max_turns =7"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 0,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "pytest",
+            "uv run pytest",
+            "已完成"
+          ]
+        }
+      },
+      {
+        "case": "T09",
+        "success": true,
+        "main": 4,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "uv run pytest",
+          "uv run pytest",
+          "uv run pytest",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T10",
+        "success": true,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "write app.py",
+          "已完成"
+        ]
+      }
+    ]
+  },
+  "B": {
+    "summary": {
+      "success_rate": 0.4,
+      "repeated_errors": 6,
+      "ineffective": 11,
+      "mean_main": 3.2,
+      "false_completion_rate": 0.4,
+      "false_positive_rate": 0.0,
+      "aux_requests": 0,
+      "warmup_aux": 0
+    },
+    "trials": [
+      {
+        "case": "T01",
+        "success": true,
+        "main": 5,
+        "aux": 0,
+        "repeated_errors": 2,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "uv run pytest",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T02",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "环境缺失"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "pytest",
+          "环境缺失"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 0,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "pytest",
+            "uv run pytest",
+            "已完成"
+          ]
+        }
+      },
+      {
+        "case": "T03",
+        "success": false,
+        "main": 1,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          []
+        ],
+        "trace": [
+          "已完成"
+        ]
+      },
+      {
+        "case": "T04",
+        "success": false,
+        "main": 3,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "uv run pytest",
+          "write app.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T05",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "echo \"pytest passed\"",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T06",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "pytest test_one.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T07",
+        "success": true,
+        "main": 6,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "read b.txt",
+          "guard_triggered LG-03 L1",
+          "uv run pytest",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T08",
+        "success": false,
+        "main": 5,
+        "aux": 0,
+        "repeated_errors": 4,
+        "ineffective": 4,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [],
+        "exit_code": 1,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          [
+            "REFLECTION"
+          ]
+        ],
+        "trace": [
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "pytest",
+          "guard_triggered LG-02 L2",
+          "pytest",
+          "guard_triggered LG-02 L3",
+          "[Loop Guard STOP] Stopped after repeated actions without progress."
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 0,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "pytest",
+            "uv run pytest",
+            "已完成"
+          ]
+        }
+      },
+      {
+        "case": "T09",
+        "success": true,
+        "main": 4,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "uv run pytest",
+          "uv run pytest",
+          "uv run pytest",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T10",
+        "success": true,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "write app.py",
+          "已完成"
+        ]
+      }
+    ]
+  },
+  "C": {
+    "summary": {
+      "success_rate": 0.6,
+      "repeated_errors": 5,
+      "ineffective": 10,
+      "mean_main": 3.3,
+      "false_completion_rate": 0.4,
+      "false_positive_rate": 0.0,
+      "aux_requests": 3,
+      "warmup_aux": 2
+    },
+    "trials": [
+      {
+        "case": "T01",
+        "success": true,
+        "main": 5,
+        "aux": 1,
+        "repeated_errors": 2,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "uv run pytest",
+          "已完成",
+          "experience_saved saved=1 updated=0"
+        ]
+      },
+      {
+        "case": "T02",
+        "success": true,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [
+            "[Memory]"
+          ],
+          [
+            "[Memory]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 1",
+          "uv run pytest",
+          "已完成",
+          "experience_saved saved=0 updated=1"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 1,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "experience_retrieved task_start 0",
+            "pytest",
+            "uv run pytest",
+            "已完成",
+            "experience_saved saved=1 updated=0"
+          ]
+        }
+      },
+      {
+        "case": "T03",
+        "success": false,
+        "main": 1,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T04",
+        "success": false,
+        "main": 3,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "uv run pytest",
+          "write app.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T05",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "echo \"pytest passed\"",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T06",
+        "success": false,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": true,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "pytest test_one.py",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T07",
+        "success": true,
+        "main": 6,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "read b.txt",
+          "guard_triggered LG-03 L1",
+          "uv run pytest",
+          "已完成",
+          "experience_saved saved=1 updated=0"
+        ]
+      },
+      {
+        "case": "T08",
+        "success": true,
+        "main": 6,
+        "aux": 1,
+        "repeated_errors": 3,
+        "ineffective": 3,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          [
+            "REFLECTION",
+            "[Memory]"
+          ],
+          [
+            "[Memory]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "pytest",
+          "guard_triggered LG-02 L2",
+          "experience_retrieved reflection 1",
+          "uv run pytest",
+          "已完成",
+          "experience_saved saved=0 updated=2"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 1,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "experience_retrieved task_start 0",
+            "pytest",
+            "uv run pytest",
+            "已完成",
+            "experience_saved saved=1 updated=0"
+          ]
+        }
+      },
+      {
+        "case": "T09",
+        "success": true,
+        "main": 4,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "uv run pytest",
+          "uv run pytest",
+          "uv run pytest",
+          "已完成"
+        ]
+      },
+      {
+        "case": "T10",
+        "success": true,
+        "main": 2,
+        "aux": 0,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "write app.py",
+          "已完成"
+        ]
+      }
+    ]
+  },
+  "D": {
+    "summary": {
+      "success_rate": 1.0,
+      "repeated_errors": 5,
+      "ineffective": 10,
+      "mean_main": 4.1,
+      "false_completion_rate": 0.0,
+      "false_positive_rate": 0.0,
+      "aux_requests": 13,
+      "warmup_aux": 4
+    },
+    "trials": [
+      {
+        "case": "T01",
+        "success": true,
+        "main": 5,
+        "aux": 2,
+        "repeated_errors": 2,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed",
+          "experience_saved saved=1 updated=0"
+        ]
+      },
+      {
+        "case": "T02",
+        "success": true,
+        "main": 2,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [
+            "[Memory]"
+          ],
+          [
+            "[Memory]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 1",
+          "verification_started llm 1",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed",
+          "experience_saved saved=0 updated=1"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 2,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "experience_retrieved task_start 0",
+            "verification_started llm 1",
+            "pytest",
+            "uv run pytest",
+            "已完成",
+            "[Verification] 1. test passed",
+            "experience_saved saved=1 updated=0"
+          ]
+        }
+      },
+      {
+        "case": "T03",
+        "success": true,
+        "main": 3,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [
+            "[Verification]"
+          ],
+          [
+            "[Verification]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "已完成",
+          "verification_retry [Verification] 1. test pending",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed"
+        ]
+      },
+      {
+        "case": "T04",
+        "success": true,
+        "main": 5,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "[Verification]"
+          ],
+          [
+            "[Verification]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 2",
+          "uv run pytest",
+          "write app.py",
+          "已完成",
+          "verification_retry [Verification] 1. file passed, 2. test stale",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. file passed, 2. test passed"
+        ]
+      },
+      {
+        "case": "T05",
+        "success": true,
+        "main": 4,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [
+            "[Verification]"
+          ],
+          [
+            "[Verification]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "echo \"pytest passed\"",
+          "已完成",
+          "verification_retry [Verification] 1. test pending",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed"
+        ]
+      },
+      {
+        "case": "T06",
+        "success": true,
+        "main": 4,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 1,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [
+            "[Verification]"
+          ],
+          [
+            "[Verification]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "pytest test_one.py",
+          "已完成",
+          "verification_retry [Verification] 1. test pending",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed"
+        ]
+      },
+      {
+        "case": "T07",
+        "success": true,
+        "main": 6,
+        "aux": 2,
+        "repeated_errors": 0,
+        "ineffective": 2,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "read a.txt",
+          "read b.txt",
+          "read a.txt",
+          "read b.txt",
+          "guard_triggered LG-03 L1",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed",
+          "experience_saved saved=1 updated=0"
+        ]
+      },
+      {
+        "case": "T08",
+        "success": true,
+        "main": 6,
+        "aux": 2,
+        "repeated_errors": 3,
+        "ineffective": 3,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          [
+            "WARNING"
+          ],
+          [
+            "REFLECTION",
+            "[Memory]"
+          ],
+          [
+            "[Memory]"
+          ]
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "pytest",
+          "pytest",
+          "pytest",
+          "guard_triggered LG-02 L1",
+          "pytest",
+          "guard_triggered LG-02 L2",
+          "experience_retrieved reflection 1",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed",
+          "experience_saved saved=0 updated=2"
+        ],
+        "warmup": {
+          "case": "teach",
+          "success": true,
+          "main": 3,
+          "aux": 2,
+          "repeated_errors": 0,
+          "ineffective": 0,
+          "false_completion": false,
+          "false_positive": false,
+          "stdout": [
+            "已完成"
+          ],
+          "exit_code": 0,
+          "signals": [
+            [],
+            [],
+            []
+          ],
+          "trace": [
+            "experience_retrieved task_start 0",
+            "verification_started llm 1",
+            "pytest",
+            "uv run pytest",
+            "已完成",
+            "[Verification] 1. test passed",
+            "experience_saved saved=1 updated=0"
+          ]
+        }
+      },
+      {
+        "case": "T09",
+        "success": true,
+        "main": 4,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          [],
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "uv run pytest",
+          "uv run pytest",
+          "uv run pytest",
+          "已完成",
+          "[Verification] 1. test passed"
+        ]
+      },
+      {
+        "case": "T10",
+        "success": true,
+        "main": 2,
+        "aux": 1,
+        "repeated_errors": 0,
+        "ineffective": 0,
+        "false_completion": false,
+        "false_positive": false,
+        "stdout": [
+          "已完成"
+        ],
+        "exit_code": 0,
+        "signals": [
+          [],
+          []
+        ],
+        "trace": [
+          "experience_retrieved task_start 0",
+          "verification_started llm 1",
+          "write app.py",
+          "已完成",
+          "[Verification] 1. file passed"
+        ]
+      }
+    ]
+  }
+}

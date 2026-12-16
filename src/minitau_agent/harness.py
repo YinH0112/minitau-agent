@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from minitau_agent.async_iterators import closing_async_iterator
 from minitau_agent.compaction import (
@@ -27,6 +28,8 @@ from minitau_agent.events import (
     CompactionStartEvent,
     MessageEndEvent,
 )
+from minitau_agent.execution import SelfImprovementConfig
+from minitau_agent.execution.policy import CompositeExecutionPolicy
 from minitau_agent.loop import run_agent_loop
 from minitau_agent.message import (
     AgentMessage,
@@ -49,12 +52,14 @@ from minitau_agent.tools import AgentTool
 @dataclass(frozen=True, slots=True)
 class QueueMessages:
     """值快照，用于给调用方看现在队列里有什么，所以冻结"""
+
     steering: tuple[AgentMessage, ...] = ()
     follow_up: tuple[AgentMessage, ...] = ()
 
     @property
     def count(self) -> int:
         return len(self.steering) + len(self.follow_up)
+
 
 @dataclass(slots=True)
 class AgentHarnessConfig:
@@ -71,6 +76,9 @@ class AgentHarnessConfig:
     # 模型上下文窗口大小
     auto_compact_enabled: bool = True
     auto_compact_token_threshold: int | None = None
+    self_improvement: SelfImprovementConfig = SelfImprovementConfig()
+    workspace_root: Path | None = None
+    session_id: str = ""
     # 显式压缩阈值；None 时由窗口推导：窗口 − 保留区
 
 
@@ -84,17 +92,18 @@ class SimpleCancellationToken:
     def is_cancelled(self) -> bool:
         return self._cancelled
 
+
 class AgentHarness:
     """ """
 
     def __init__(
-            self,
-            config: AgentHarnessConfig,
-            *,
-            messages: Sequence[AgentMessage] = (),
-            last_entry_id: str | None = None,
-            entry_ids: Sequence[str | None] | None = None,
-                 ) -> None:
+        self,
+        config: AgentHarnessConfig,
+        *,
+        messages: Sequence[AgentMessage] = (),
+        last_entry_id: str | None = None,
+        entry_ids: Sequence[str | None] | None = None,
+    ) -> None:
         self._config = config
         self._messages = list(messages)
         self._entry_ids: list[str | None] = (
@@ -120,7 +129,7 @@ class AgentHarness:
     @property
     def messages(self) -> tuple[AgentMessage, ...]:
         return tuple(self._messages)
-    
+
     @property
     def auto_compact_token_threshold(self) -> int | None:
         if not self._config.auto_compact_enabled:
@@ -160,7 +169,7 @@ class AgentHarness:
             raise ValueError("entry_ids and messages must have the same length")
         self._messages[:] = new_messages
         self._entry_ids[:] = new_ids
-        
+
     async def select_branch(
         self,
         *,
@@ -218,6 +227,7 @@ class AgentHarness:
         self._steering_queue.clear()
         self._follow_up_queue.clear()
         return snapshot
+
     # 讨一副人血的偏方
 
     def prompt_message(self, message: AgentMessage) -> AsyncIterator[AgentEvent]:
@@ -232,8 +242,6 @@ class AgentHarness:
     def continue_(self) -> AsyncIterator[AgentEvent]:
         self._ensure_not_running()
         return self._run()
-
-
 
     def _ensure_not_running(self) -> None:
         if self._running:
@@ -271,7 +279,7 @@ class AgentHarness:
                 self._entry_ids.append(None)
 
     async def _record_message(self, message: AgentMessage) -> None:
-        """ 将一条消息追加到会话历史中，并与上一条记录建立父子链接。"""
+        """将一条消息追加到会话历史中，并与上一条记录建立父子链接。"""
         entry_id: str | None = None
         if self._storage is not None:
             entry = MessageEntry(message=message, parent_id=self._last_entry_id)
@@ -334,12 +342,17 @@ class AgentHarness:
                 self._compaction_failed_this_run = True
             yield event
 
-    async def _before_model_request(self) -> AsyncIterator[AgentEvent]:
-        async for event in self._try_auto_compact():
-            yield event
+    def _available_tokens(self) -> int:
         window = self._config.context_window_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
         usage = estimate_context_usage(
-            system=self._config.system,
+            system=self._config.system, messages=self.messages, tools=tuple(self._config.tools)
+        )
+        return window - usage.total_tokens - 1
+
+    def _before_model_request(self, runtime_system: str) -> None:
+        window = self._config.context_window_tokens or DEFAULT_CONTEXT_WINDOW_TOKENS
+        usage = estimate_context_usage(
+            system=runtime_system,
             messages=tuple(self._messages),
             tools=tuple(self._config.tools),
         )
@@ -350,9 +363,9 @@ class AgentHarness:
             )
 
     async def _apply_compaction_in_place(
-            self,
-            replace_entry_ids: list[str | None],
-            summary: str,
+        self,
+        replace_entry_ids: list[str | None],
+        summary: str,
     ) -> None:
         """把压缩结果落盘（CompactionEntry）并替换内存里的消息前缀。"""
         replaced_count = len(replace_entry_ids)
@@ -375,9 +388,9 @@ class AgentHarness:
         self._entry_ids[:] = [summary_id] + self._entry_ids[replaced_count:]
 
     async def _run(
-            self,
-            *,
-            prompts: Sequence[AgentMessage] = (),
+        self,
+        *,
+        prompts: Sequence[AgentMessage] = (),
     ) -> AsyncIterator[AgentEvent]:
         # 异步生成器到第一次 __anext__() 才运行。此处没有 await，因此并发启动的
         # 两条流也只能有一条先通过检查并占用 Harness；另一条会在入口报错。
@@ -389,7 +402,23 @@ class AgentHarness:
         self._compaction_failed_this_run = False
         try:
             await self._persist_unrecorded_messages()
+            features = self._config.self_improvement
+            policy = None
+            if (self._config.max_turns is None or self._config.max_turns > 0) and (
+                features.loop_guard_enabled
+                or features.memory_enabled
+                or features.verification_enabled
+            ):
+                policy = CompositeExecutionPolicy(
+                    features, self._config.provider, self._config.model, self._config.workspace_root
+                )
+                user_input = "\n".join(m.text for m in prompts if isinstance(m, UserMessage))
+                async for event in policy.start_task(user_input, signal=signal):
+                    yield event
             loop_events = run_agent_loop(
+                policy=policy,
+                available_tokens=self._available_tokens,
+                validate_system=self._before_model_request,
                 provider=self._config.provider,
                 model=self._config.model,
                 system=self._config.system,
@@ -400,7 +429,7 @@ class AgentHarness:
                 signal=signal,
                 get_steering_messages=self._drain_steering_messages,
                 get_follow_up_messages=self._drain_follow_up_messages,
-                before_model_request=self._before_model_request,
+                before_model_request=self._try_auto_compact,
             )
 
             # _run() 会把事件继续 yield 给 CLI/REPL；调用方可能在任意事件处提前关闭。
@@ -414,10 +443,24 @@ class AgentHarness:
             # 只有循环自然结束才会走到这里；提前关闭或异常会直接进入 finally。
             # 此时本轮消息已经落定，才适合评估是否需要自动压缩。
             final_message = self._messages[-1] if self._messages else None
-            failed = (
-                isinstance(final_message, AssistantMessage)
-                and final_message.stop_reason in {"error", "aborted"}
-            )
+            failed = isinstance(final_message, AssistantMessage) and final_message.stop_reason in {
+                "error",
+                "aborted",
+            }
+            if policy:
+                async for event in policy.finish_task(
+                    final_status=(
+                        "aborted"
+                        if signal.is_cancelled()
+                        else "stopped"
+                        if policy.stopped
+                        else "failed"
+                        if failed
+                        else "completed"
+                    ),
+                    signal=signal,
+                ):
+                    yield event
             if not signal.is_cancelled() and not failed:
                 async for event in self._try_auto_compact():
                     yield event
@@ -435,6 +478,7 @@ class AgentHarness:
 
     def _drain_steering_messages(self) -> tuple[AgentMessage, ...]:
         return self._drain_queue(self._steering_queue)
+
     def _drain_follow_up_messages(self) -> tuple[AgentMessage, ...]:
         return self._drain_queue(self._follow_up_queue)
 
@@ -504,7 +548,6 @@ class AgentHarness:
             return entry
         finally:
             self._running = False
-            
 
     # 手动compact
     def compact(

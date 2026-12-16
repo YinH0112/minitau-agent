@@ -13,6 +13,7 @@ from typing import Annotated
 import typer
 
 from minitau_agent.async_iterators import closing_async_iterator
+from minitau_agent.execution import SelfImprovementConfig
 from minitau_agent.provider import ModelProvider
 from minitau_ai.factory import create_provider
 from minitau_coding import __version__
@@ -24,12 +25,15 @@ from minitau_coding.repl import run_repl
 from minitau_coding.session import CodingSession, CodingSessionConfig
 from minitau_coding.session_manager import SessionManager, SessionSnapshot
 
+DEFAULT_FEATURES = SelfImprovementConfig()
+
 
 async def _open_session(
     *,
     manager: SessionManager,
     provider_name: str | None,
     model_name: str | None,
+    self_improvement: SelfImprovementConfig = DEFAULT_FEATURES,
     context_window: int | None,
     resume: str | None,
     continue_latest: bool,
@@ -68,6 +72,7 @@ async def _open_session(
         provider, default_model = factory(selected)
     try:
         config = CodingSessionConfig(
+            self_improvement=self_improvement,
             cwd=manager.cwd,
             provider=provider,
             provider_name=chosen_provider,
@@ -81,9 +86,7 @@ async def _open_session(
         session = (
             CodingSession.from_snapshot(config, snapshot)
             if snapshot is not None
-            else await CodingSession.new(
-                config, session_id=manager.create(), title=title
-            )
+            else await CodingSession.new(config, session_id=manager.create(), title=title)
         )
         return session, provider
     except BaseException:
@@ -97,15 +100,16 @@ def _is_utf8_encoding(encoding: str | None) -> bool:
     if encoding is None:
         return False
 
-    normalized = encoding.lower().replace('-', '').replace('_', '')
+    normalized = encoding.lower().replace("-", "").replace("_", "")
     # 给传入的编码统一格式，将UTF_8 或 utf-8等转化为 utf8
-    return normalized == 'utf8'
+    return normalized == "utf8"
+
 
 def _force_utf8_streams() -> None:
-    """ 把不是utf8的改成utf-8"""
+    """把不是utf8的改成utf-8"""
     for stream in (sys.stdout, sys.stderr):
         # 遍历 标准输出 和 标准错误
-        encoding = getattr(stream, 'encoding', None)
+        encoding = getattr(stream, "encoding", None)
 
         if _is_utf8_encoding(encoding):
             continue
@@ -116,15 +120,16 @@ def _force_utf8_streams() -> None:
                 reconfigure(encoding="utf-8", errors="replace")
             # 强制指定为 UTF-8， 如果报错 采用replace 换一个
 
+
 def _merge_stdin_prompt(prompt: str) -> str:
-    """ 在有管道输入的情况下将他和prompt拼接 """
+    """在有管道输入的情况下将他和prompt拼接"""
     stdin = sys.stdin
     # stdin 是 None
     if stdin is None:
         return prompt
 
     try:
-        if stdin.isatty(): # is a teletypewriter 判断当前输入流是否连接到一个真实的终端（键盘）
+        if stdin.isatty():  # is a teletypewriter 判断当前输入流是否连接到一个真实的终端（键盘）
             # 链接键盘，没有管道内容
             return prompt
     except (AttributeError, ValueError):
@@ -143,17 +148,22 @@ def _merge_stdin_prompt(prompt: str) -> str:
 
     return f"{piped_content}\n\n{prompt}"
 
+
 app = typer.Typer(
-    name = "minitau",
-    help = "A minimal Python implementation of a Pi-style coding-agent harness.",
-    add_completion = False, # 关闭 Shell 自动补全功能
-    invoke_without_command = True, # 允许无子命令运行”
+    name="minitau",
+    help="A minimal Python implementation of a Pi-style coding-agent harness.",
+    add_completion=False,  # 关闭 Shell 自动补全功能
+    invoke_without_command=True,  # 允许无子命令运行”
     context_settings={"allow_interspersed_args": True},
 )
+
 
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
+    loop_guard: Annotated[bool, typer.Option("--loop-guard/--no-loop-guard")] = True,
+    memory: Annotated[bool, typer.Option("--memory/--no-memory")] = False,
+    verify: Annotated[bool, typer.Option("--verify/--no-verify")] = False,
     prompt_args: Annotated[
         list[str] | None,
         typer.Argument(
@@ -224,11 +234,11 @@ def main(
     """ """
     if version:
         typer.echo(f"Minitau version: {__version__}")
-        raise typer.Exit() # 抛出异常 终止程序
+        raise typer.Exit()  # 抛出异常 终止程序
 
     if ctx.invoked_subcommand is not None:
         # 只要用户调用了子命令
-        return # 直接 return（结束回调函数），
+        return  # 直接 return（结束回调函数），
     # 不做任何多余的操作，让程序流程顺利流转到对应的子命令函数（如 def create(): ...）中去执行
 
     working_directory = cwd or Path.cwd()
@@ -253,6 +263,7 @@ def main(
             prompt=prompt,
             provider_name=provider,
             model_name=model,
+            self_improvement=SelfImprovementConfig(loop_guard, memory, verify),
             cwd=working_directory,
             resume=resume,
             continue_latest=continue_latest,
@@ -269,11 +280,14 @@ def main(
         initial_prompt=positional_prompt or None,
         provider_name=provider,
         model_name=model,
+        self_improvement=SelfImprovementConfig(loop_guard, memory, verify),
         cwd=working_directory,
         resume=resume,
         continue_latest=continue_latest,
         context_window=context_window,
     )
+
+
 # import datatime uuid4
 # def _sessions_directory(cwd: Path) -> Path:
 #     """项目级会话目录：<cwd>/.minitau/sessions/。"""
@@ -310,11 +324,13 @@ def main(
 #         return None
 #     return max(files, key=lambda path: path.stat().st_mtime)
 
+
 def run_print_mode(
     *,
     prompt: str,
     provider_name: str | None,
     model_name: str | None,
+    self_improvement: SelfImprovementConfig = DEFAULT_FEATURES,
     cwd: Path,
     resume: str | None,
     continue_latest: bool,
@@ -332,6 +348,7 @@ def run_print_mode(
                 manager=manager,
                 provider_name=provider_name,
                 model_name=model_name,
+                self_improvement=self_improvement,
                 context_window=context_window,
                 resume=resume,
                 continue_latest=continue_latest,
@@ -354,12 +371,14 @@ def run_print_mode(
     if exit_code:
         raise typer.Exit(code=exit_code)
 
+
 async def _run_print_session(
     *,
     session: CodingSession,
     prompt: str,
 ) -> int:
     renderer = EventRenderer(
+        defer_final_text=getattr(session, "verification_enabled", False),
         emit_line=lambda text, is_error: typer.echo(text, err=is_error),
         emit_chunk=lambda text, is_error: typer.echo(
             text,
@@ -376,11 +395,13 @@ async def _run_print_session(
 
     return renderer.finish()
 
+
 def run_interactive_mode(
     *,
     initial_prompt: str | None,
     provider_name: str | None,
     model_name: str | None,
+    self_improvement: SelfImprovementConfig = DEFAULT_FEATURES,
     cwd: Path,
     resume: str | None,
     continue_latest: bool,
@@ -403,6 +424,7 @@ def run_interactive_mode(
                 manager=manager,
                 provider_name=provider_name,
                 model_name=model_name,
+                self_improvement=self_improvement,
                 context_window=context_window,
                 resume=resume,
                 continue_latest=continue_latest,

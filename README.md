@@ -1,8 +1,21 @@
 # Minitau
 
-Minitau 是一个对照 tau 源码逐步实现的 Python 教学型 Coding Agent。项目围绕“如何从底层构建一个 Agent”展开：从消息和事件协议、模型流式响应，到工具调用、会话恢复、上下文压缩与终端交互，把每一层的职责和数据流呈现在代码中。
+MiniTau 是一个轻量、可观测、具备自我纠错与项目经验学习闭环的 Python Coding Agent。连续遇到相同异常，它能提示模型换路。下次进入同一项目，可以复用已经验证的启动命令。模型声称“测试通过”时，还能核对最后一次修改后是否真的跑过测试。
 
-目前可以直接启动应用，在终端内配置 API、选择供应商和模型，并连续对话；无需提前设置 API key 环境变量。模型可以使用 `read`、`write`、`edit`、`bash` 四个工具，会话支持保存、恢复、压缩和历史分支。P6/P7 的主要组件与离线综合验收已经落地，后续将继续补齐文件搜索、Skill、Hook、MCP、跨会话记忆和多 Agent 协作。
+项目对照 tau 源码逐步实现，从消息协议、流式响应到工具调用、会话恢复、压缩与终端交互都可独立阅读和测试。已有 P8 搜索和工具注册功能继续可用。
+
+## 用三个离线实验看闭环如何工作
+
+```powershell
+uv run python -m benchmarks.demo_guard    # 重复导入失败后改用项目环境
+uv run python -m benchmarks.demo_memory   # 新会话记住 uv run pytest
+uv run python -m benchmarks.demo_verify   # 拦截虚假完成，补跑测试
+uv run python -m benchmarks.run_eval --mode offline
+```
+
+在 10 个确定性脚本场景里，四组外部验收通过率为 20%、40%、60%、100%。最后一组拦住了全部 4 次过早的成功声明，每题平均主请求由全关时的 3.7 次变为 4.1 次，另有 13 次计分辅助请求。脚本模拟模型响应和 shell 结果，真实模型表现待测。
+
+[技术设计与三段轨迹](docs/self-improvement-implementation.md) · [消融报告与成本](docs/self-improvement-evaluation.md) · [复现说明](benchmarks/README.md) · [逐次结果 JSON](benchmarks/results/offline_eval.json)
 
 ## 已实现的能力
 
@@ -11,6 +24,8 @@ Minitau 是一个对照 tau 源码逐步实现的 Python 教学型 Coding Agent�
 | Agent loop / ReAct | 模型生成工具调用 → 执行工具 → 将结果回填上下文 → 继续请求模型，直到结束或取消 |
 | Provider 接入 | Provider 统一接口、离线 Fake/Demo、OpenAI 兼容 Chat Completions 流式端点、SSE 解析与请求重试 |
 | 编码工具 | `read` 文件读取与分页；`write` 文件写入；`edit` 文本替换；`bash` 命令执行、超时、取消与输出截断 |
+| 文件搜索 | `glob` 按文件模式发现路径；`grep` 搜索字面文本并返回行号；共享忽略、排序、预算与取消处理 |
+| 工具注册 | 六个工具统一装配，运行时名称索引拒绝重名并保持工具定义与执行一致 |
 | 项目上下文 | 发现项目规则文件 `AGENTS.md`，与工具说明一起构建系统提示词 |
 | 终端交互 | 顺序执行的多轮 REPL、流式文本展示、斜杠命令、单次 print 模式与管道输入 |
 | 会话管理 | JSONL 追加日志、新建、列表、改名、按 ID 或唯一前缀恢复 |
@@ -175,6 +190,11 @@ Remove-Item Env:MINITAU_BASE_URL -ErrorAction SilentlyContinue
 | `/config [供应商]` | 配置 API key、端点、默认模型，保存并立即应用 |
 | `/provider` | 查看当前供应商和各供应商配置状态 |
 | `/provider <供应商>` | 切换已配置供应商，使用其默认模型 |
+| `/memory` | 项目经验总数和最近 10 条 |
+| `/memory search <关键词>` | 搜索关键词、条件和动作 |
+| `/memory show <id>` | 查看指定经验及使用统计 |
+| `/memory forget <id>` | 删除指定项目经验 |
+| `/memory stats` | 汇总使用成功与失败次数 |
 | `/help` | 列出可用命令 |
 | `/status` | 查看会话 ID、工作目录、供应商、模型、估算上下文占用和运行状态 |
 | `/sessions` | 列出当前工作目录中的会话 |
@@ -205,8 +225,20 @@ Remove-Item Env:MINITAU_BASE_URL -ErrorAction SilentlyContinue
 | `--resume <id或唯一前缀>` | 恢复指定会话 |
 | `--continue` / `-c` | 恢复最近使用的会话 |
 | `--context-window <tokens>` | 设置上下文窗口预算，必须大于零 |
+| `--loop-guard` / `--no-loop-guard` | 默认开，检测重复、振荡及无效修改，依次警告、反思、受控停止 |
+| `--memory` / `--no-memory` | 默认关，按项目检索和提取有证据的经验 |
+| `--verify` / `--no-verify` | 默认关，按需生成验收清单，缺证据时最多修复两轮 |
 | `--version` / `-v` | 显示版本 |
 | `--help` | 显示帮助 |
+
+三个开关独立组合，恢复会话、切换模型与分支沿用当前进程的选择。开启记忆或验证会按需向当前 Provider 发出无工具辅助请求。项目经验保存在 `<cwd>/.minitau/memory/experiences.jsonl`，即使自动记忆关闭也能用 `/memory` 管理。经验是待核对的历史参考，建议仅在可信项目中开启。
+
+```powershell
+uv run minitau --loop-guard --memory --verify -p "修改 app.py 后运行完整测试"
+uv run minitau --no-loop-guard --no-memory --no-verify
+```
+
+验证模式暂存候选正文。明确失败、缺失或过期且预算耗尽时，仅向 stderr 输出报告，`--print` 返回 1。仅余人工确认项时保留正文并提示复核。Guard 受控停止返回 1，用户取消返回 130。
 
 例如，让 Agent 在另一项目中工作：
 
@@ -277,7 +309,7 @@ flowchart TD
     C --> D[run_agent_loop]
     D --> E[Provider 模型事件流]
     E --> F{助手是否请求工具}
-    F -->|是| G[执行 read / write / edit / bash]
+    F -->|是| G[执行 read / write / edit / bash / glob / grep]
     G --> H[ToolResultMessage 回填上下文]
     H --> D
     F -->|否| I[结束本轮]
@@ -294,7 +326,7 @@ Provider 返回模型事件，loop 将其转换为统一的 Agent 事件；Harne
 ```powershell
 uv run pytest -q
 uv run mypy src
-uv run ruff check src tests
+uv run ruff check src tests benchmarks
 ```
 
 测试包含消息与事件协议、模型/工具循环、请求错误、取消与清理、JSONL 恢复、压缩、分支、API 配置、模型切换和 REPL 行为。单独运行配置与完整场景验收：
@@ -302,11 +334,14 @@ uv run ruff check src tests
 ```powershell
 uv run pytest -q tests/test_p74_end_to_end.py
 uv run pytest -q tests/test_interactive_configuration.py
+uv run pytest -q tests/test_search_tools.py tests/test_tool_registry.py
 ```
 
 该场景用脚本式 FakeProvider 驱动真实会话与工具：读文件 → 写入/编辑 → 执行命令 → 压缩 → 恢复 → 分支，并验证长命令取消后可以继续提问。它不调用真实模型 API。真实端点的模型可用性以及真实 Windows 终端的 Ctrl+C 行为，需要在实际环境另行验证。
 
 API 配置验收通过 `httpx.MockTransport` 驱动实际 OpenAI 兼容适配器，检查首次配置、key 更新、请求端点、模型与历史消息、重启复用、跨供应商恢复、取消和客户端清理，不调用远端服务。
+
+P8 搜索验收通过 FakeProvider 驱动真实 CodingSession，验证 `glob → grep → read → 回答` 的结果回填链。`glob` 模式相对搜索根目录匹配，`**/*.py` 包含根目录和子目录；`grep` 当前采用字面文本搜索，支持 `include` 文件模式和 `ignore_case`，不解析正则表达式。默认返回最多 100 条结果，并提示截断和跳过原因；完整行为见 [P8 实现说明](docs/p8-search-tools-implementation.md)。
 
 ## 学习资料与后续路线
 
@@ -320,18 +355,18 @@ API 配置验收通过 `httpx.MockTransport` 驱动实际 OpenAI 兼容适配器
 | [P6.6 模型切换说明](docs/p6.6-model-switch-implementation.md) | 模型配置持久化、恢复优先级与分支重放 |
 | [应用内 API 配置](docs/interactive-api-configuration.md) | 配置向导、供应商切换、凭据保存及设计原因 |
 | [P7.4 综合验收](docs/p7.4-end-to-end-acceptance.md) | 完整离线场景与验证方式 |
+| [P8 搜索与工具注册](docs/p8-search-tools-implementation.md) | 改动文件、设计原因、搜索语义、取消与数据流 |
 | [可靠性修复记录](docs/reliability-changes.md) | 取消、工具输出、持久化与错误处理的设计原因 |
 | [总体阶段计划](docs/roadmap.md) | 项目分阶段学习计划 |
 
 接下来的能力顺序为：
 
 ```text
-P8  glob / grep 与统一工具边界
- → P9  Skill 发现与按需加载
+P9  Skill 发现与按需加载
  → P10 Hook / 扩展事件
  → P11 MCP 客户端接入
- → P12 跨会话记忆
+ → P12 扩展跨会话记忆
  → P13 多 Agent 协作
 ```
 
-这些能力目前仍属于后续计划。现有 `session/memory.py` 负责当前会话的历史重放，长期记忆将使用独立的存储与检索机制。部分路线文档保留了早期阶段状态，当前功能以 `src/` 和 `tests/` 的实现为准。
+`session/memory.py` 负责会话树重放，项目级经验已由 `experience/` 独立存储与检索。P12 可继续扩展来源审查和并发合并。部分路线文档保留了早期阶段状态，当前功能以 `src/` 和 `tests/` 的实现为准。

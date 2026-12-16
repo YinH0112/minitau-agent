@@ -38,6 +38,7 @@ async def run_repl(
     ask_secret: Ask | None = None,
 ) -> None:
     renderer = EventRenderer(
+        defer_final_text=getattr(session,'verification_enabled',False),
         emit_line=emit,
         emit_chunk=write if write is not None else emit,
         streaming=write is not None,

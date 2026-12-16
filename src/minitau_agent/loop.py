@@ -19,6 +19,7 @@ from minitau_agent.events import (
     TurnEndEvent,
     TurnStartEvent,
 )
+from minitau_agent.execution.policy import ExecutionPolicy
 from minitau_agent.message import (
     AgentMessage,
     AssistantMessage,
@@ -32,54 +33,66 @@ from minitau_agent.provider_events import (
     AssistantMessageEvent,
     AssistantStartEvent,
 )
+from minitau_agent.tool_registry import ToolRegistry
 from minitau_agent.tools import AgentTool, AgentToolResult
 
 
 async def run_agent_loop(
-        *, # 强制使用关键字传参，提高可读性
-        provider: ModelProvider,
-        model: str,
-        system: str,
-        messages: list[AgentMessage],
-        tools: list[AgentTool],
-        prompts: Sequence[AgentMessage] = (),
-        max_turns: int | None = None,
-        signal: CancellationToken | None = None,
-        get_steering_messages: Callable[[], Sequence[AgentMessage]] | None = None,
-        get_follow_up_messages: Callable[[], Sequence[AgentMessage]] | None = None,
-        before_model_request: Callable[[], AsyncIterator[AgentEvent]] | None = None,
+    *,  # 强制使用关键字传参，提高可读性
+    provider: ModelProvider,
+    model: str,
+    system: str,
+    messages: list[AgentMessage],
+    tools: list[AgentTool],
+    prompts: Sequence[AgentMessage] = (),
+    max_turns: int | None = None,
+    signal: CancellationToken | None = None,
+    get_steering_messages: Callable[[], Sequence[AgentMessage]] | None = None,
+    get_follow_up_messages: Callable[[], Sequence[AgentMessage]] | None = None,
+    policy: ExecutionPolicy | None = None,
+    available_tokens: Callable[[], int] | None = None,
+    validate_system: Callable[[str], None] | None = None,
+    before_model_request: Callable[[], AsyncIterator[AgentEvent]] | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run the provider/tool loop and emit agent events.
-     这是一个异步生成器函数。它不返回最终结果，而是像流水线一样，
-     边执行边 yield 出事件（如消息开始、工具调用、消息结束等），供上层 UI 或日志系统实时消费"""
+    这是一个异步生成器函数。它不返回最终结果，而是像流水线一样，
+    边执行边 yield 出事件（如消息开始、工具调用、消息结束等），供上层 UI 或日志系统实时消费"""
+
+    def observe(event: AgentEvent) -> AgentEvent:
+        if policy:
+            policy.observe_event(event)
+        return event
+
+    # 每次运行固定工具快照。先拒绝重名，再写入消息或请求模型，避免静默覆盖。
+    tool_by_name = ToolRegistry(tools)
+    tools = tool_by_name.as_list()
     # 1.入口段
     # 将本轮的 prompts 追加到全局 messages 历史中，并记录在 new_messages 中。
     new_messages = list(prompts)
     if prompts:
         messages.extend(prompts)
 
-    yield AgentStartEvent()
+    yield observe(AgentStartEvent())
     # Agent开始工作
-    yield TurnStartEvent()
+    yield observe(TurnStartEvent())
     # 第一轮对话
     for prompt in prompts:
-        yield MessageStartEvent(message=prompt) # 消息开始
-        yield MessageEndEvent(message=prompt) # 消息结束
+        yield observe(MessageStartEvent(message=prompt))  # 消息开始
+        yield observe(MessageEndEvent(message=prompt))  # 消息结束
 
     # 2.防御段 max_turns < 1
     if max_turns is not None and max_turns < 1:
         error = _error_message(model, "max_turns must be at least 1")
         messages.append(error)
         new_messages.append(error)
-        yield MessageStartEvent(message=error)
-        yield MessageEndEvent(message=error)
-        yield TurnEndEvent(message=error)
-        yield AgentEndEvent(messages=new_messages)
+        yield observe(MessageStartEvent(message=error))
+        yield observe(MessageEndEvent(message=error))
+        yield observe(TurnEndEvent(message=error))
+        yield observe(AgentEndEvent(messages=new_messages))
         return
 
     # 3.记录循环前变量
-    tool_by_name = {tool.name: tool for tool in tools} # 查工具
-    turn = 1 # 轮数计数器
+    turn = 1  # 轮数计数器
     first_turn = True
     # 入口段已经 yield 过一次 TurnStartEvent 了，第一轮循环里不能再 yield，
     # 否则测试一的事件序列会多一个 turn_start。第 2 轮起才由循环自己开轮
@@ -100,55 +113,70 @@ async def run_agent_loop(
             # 注入位置在 provider 调用之前——steering 的语义就是“在下一轮开始前插话”。
             # 注入完立刻清空 pending = ()，防止下轮重复注入
             if not first_turn:
-                yield TurnStartEvent()
+                yield observe(TurnStartEvent())
             first_turn = False
 
             for message in pending:
                 messages.append(message)
                 new_messages.append(message)
-                yield MessageStartEvent(message=message)
-                yield MessageEndEvent(message=message)
+                yield observe(MessageStartEvent(message=message))
+                yield observe(MessageEndEvent(message=message))
             pending = ()
 
+            if signal is not None and signal.is_cancelled():
+                aborted = _aborted_message(model)
+                messages.append(aborted)
+                new_messages.append(aborted)
+                yield observe(MessageStartEvent(message=aborted))
+                yield observe(MessageEndEvent(message=aborted))
+                yield observe(AgentEndEvent(messages=new_messages))
+                return
+            exhausted = max_turns is not None and turn > max_turns
+            effective_system = system
+            try:
+                # Compaction can itself request a model. Once exhausted, only run
+                # the local window check, never the pre-request hook.
+                if not exhausted and before_model_request is not None:
+                    async for event in before_model_request():
+                        yield observe(event)
+                if policy and not exhausted:
+                    effective_system = policy.before_model_request(
+                        base_system=system,
+                        available_tokens=available_tokens() if available_tokens else None,
+                    ).effective_system
+                if validate_system:
+                    validate_system(effective_system)
+            except ContextWindowExceeded as exc:
+                error = (
+                    _aborted_message(model)
+                    if signal and signal.is_cancelled()
+                    else _error_message(model, str(exc))
+                )
+                messages.append(error)
+                new_messages.append(error)
+                yield observe(MessageStartEvent(message=error))
+                yield observe(MessageEndEvent(message=error))
+                yield observe(TurnEndEvent(message=error))
+                yield observe(AgentEndEvent(messages=new_messages))
+                return
+            if signal is not None and signal.is_cancelled():
+                aborted = _aborted_message(model)
+                messages.append(aborted)
+                new_messages.append(aborted)
+                yield observe(MessageStartEvent(message=aborted))
+                yield observe(MessageEndEvent(message=aborted))
+                yield observe(AgentEndEvent(messages=new_messages))
+                return
+
             # max_turn 检查
-            if max_turns is not None and turn > max_turns:
+            if exhausted:
                 error = _error_message(model, f"Agent stopped after max_turns ={max_turns}")
                 messages.append(error)
                 new_messages.append(error)
-                yield MessageStartEvent(message=error)
-                yield MessageEndEvent(message=error)
-                yield TurnEndEvent(message=error)
-                yield AgentEndEvent(messages=new_messages)
-                return
-
-            if signal is not None and signal.is_cancelled():
-                aborted = _aborted_message(model)
-                messages.append(aborted)
-                new_messages.append(aborted)
-                yield MessageStartEvent(message=aborted)
-                yield MessageEndEvent(message=aborted)
-                yield AgentEndEvent(messages=new_messages)
-                return
-            if before_model_request is not None:
-                try:
-                    async for event in before_model_request():
-                        yield event
-                except ContextWindowExceeded as exc:
-                    error = _error_message(model, str(exc))
-                    messages.append(error)
-                    new_messages.append(error)
-                    yield MessageStartEvent(message=error)
-                    yield MessageEndEvent(message=error)
-                    yield TurnEndEvent(message=error)
-                    yield AgentEndEvent(messages=new_messages)
-                    return
-            if signal is not None and signal.is_cancelled():
-                aborted = _aborted_message(model)
-                messages.append(aborted)
-                new_messages.append(aborted)
-                yield MessageStartEvent(message=aborted)
-                yield MessageEndEvent(message=aborted)
-                yield AgentEndEvent(messages=new_messages)
+                yield observe(MessageStartEvent(message=error))
+                yield observe(MessageEndEvent(message=error))
+                yield observe(TurnEndEvent(message=error))
+                yield observe(AgentEndEvent(messages=new_messages))
                 return
 
             # provider调用
@@ -156,7 +184,7 @@ async def run_agent_loop(
             assistant_events = _assistant_events(
                 provider=provider,
                 model=model,
-                system=system,
+                system=effective_system,
                 messages=_provider_context(messages),
                 tools=tools,
                 signal=signal,
@@ -166,7 +194,7 @@ async def run_agent_loop(
             # yield 暂停期间，上层可能直接关闭 Agent Loop；显式关闭才能继续向下释放 Provider 流。
             async with closing_async_iterator(assistant_events):
                 async for event in assistant_events:
-                    yield event
+                    yield observe(event)
                     if isinstance(event, MessageEndEvent) and isinstance(
                         event.message, AssistantMessage
                     ):
@@ -174,41 +202,78 @@ async def run_agent_loop(
             # 防御分支
             if assistant is None:
                 assistant = (
-                    _aborted_message(model) if signal is not None and signal.is_cancelled()
+                    _aborted_message(model)
+                    if signal is not None and signal.is_cancelled()
                     else _error_message(model, "Provider produced no assistant message")
                 )
-                yield MessageStartEvent(message=assistant)
-                yield MessageEndEvent(message=assistant)
+                yield observe(MessageStartEvent(message=assistant))
+                yield observe(MessageEndEvent(message=assistant))
             # assistant进入历史
-            #无论 assistant 是正常消息还是上面合成的错误消息，都会被追加到：
-            messages.append(assistant) # messages：完整对话历史（用于后续轮次的上下文）
-            new_messages.append(assistant) # new_messages：本轮新增消息集合（用于事件通知和持久化
+            # 无论 assistant 是正常消息还是上面合成的错误消息，都会被追加到：
+            messages.append(assistant)  # messages：完整对话历史（用于后续轮次的上下文）
+            new_messages.append(assistant)  # new_messages：本轮新增消息集合（用于事件通知和持久化
 
             if assistant.stop_reason in {"error", "aborted"}:
-                yield TurnEndEvent(message=assistant)
-                yield AgentEndEvent(messages=new_messages)
+                yield observe(TurnEndEvent(message=assistant))
+                yield observe(AgentEndEvent(messages=new_messages))
                 return
 
             # 工具执行
-            tool_results: list[ToolResultMessage] =[]
+            tool_results: list[ToolResultMessage] = []
             calls = list(assistant.tool_calls)
             has_more_tools = bool(calls)
             for call in calls:
                 async for event in _execute_tool_call(call, tool_by_name, signal):
-                    yield event
+                    yield observe(event)
                     if isinstance(event, MessageEndEvent) and isinstance(
-                            event.message, ToolResultMessage
+                        event.message, ToolResultMessage
                     ):
                         tool_results.append(event.message)
                         messages.append(event.message)
                         new_messages.append(event.message)
             # 结束再拉一次steering
-            yield TurnEndEvent(message=assistant, tool_results=tool_results)
+            yield observe(TurnEndEvent(message=assistant, tool_results=tool_results))
             if signal is not None and signal.is_cancelled():
-                yield AgentEndEvent(messages=new_messages)
+                if policy:
+                    aborted = _aborted_message(model)
+                    messages.append(aborted)
+                    new_messages.append(aborted)
+                    yield observe(MessageStartEvent(message=aborted))
+                    yield observe(MessageEndEvent(message=aborted))
+                yield observe(AgentEndEvent(messages=new_messages))
                 return
-            turn +=1
+            if policy and calls and (max_turns is None or turn < max_turns):
+                decision, diagnostics = await policy.after_tool_batch(signal=signal)
+                for diagnostic in diagnostics:
+                    yield observe(diagnostic)
+                if decision.should_stop:
+                    error = (
+                        _aborted_message(model)
+                        if signal and signal.is_cancelled()
+                        else _error_message(model, decision.stop_summary)
+                    )
+                    messages.append(error)
+                    new_messages.append(error)
+                    yield observe(MessageStartEvent(message=error))
+                    yield observe(MessageEndEvent(message=error))
+                    yield observe(AgentEndEvent(messages=new_messages))
+                    return
+            turn += 1
             pending = tuple(get_steering_messages() if get_steering_messages else ())
+            if (
+                calls
+                and policy
+                and not pending
+                and (max_turns is None or turn <= max_turns)
+                and (boundary := getattr(policy, "retry_boundary", None))
+                and (check := boundary())
+            ):
+                retry, results = check
+                for result in results:
+                    yield observe(result)
+                if not retry.should_continue:
+                    yield observe(AgentEndEvent(messages=new_messages))
+                    return
 
         # 支持多轮对话/追问。当模型回答完当前问题后，
         # get_follow_up_messages
@@ -217,10 +282,17 @@ async def run_agent_loop(
         if follow_ups:
             pending = follow_ups
             continue
+        if policy and assistant and assistant.stop_reason == "stop":
+            verification, reports = policy.before_finish(assistant)
+            if verification.should_continue and max_turns is not None and turn > max_turns:
+                continue  # the turn limit owns the terminal error
+            for report in reports:
+                yield observe(report)
+            if verification.should_continue:
+                continue
         break
 
-    yield AgentEndEvent(messages=new_messages)
-
+    yield observe(AgentEndEvent(messages=new_messages))
 
 
 def _error_message(model: str, message: str) -> AssistantMessage:
@@ -237,14 +309,15 @@ def _error_message(model: str, message: str) -> AssistantMessage:
 def _aborted_message(model: str) -> AssistantMessage:
     return AssistantMessage(model=model, stop_reason="aborted", error_message="Operation aborted")
 
+
 async def _assistant_events(
-        *,
-        provider: ModelProvider,
-        model: str,
-        system: str,
-        messages: list[AgentMessage],
-        tools: list[AgentTool],
-        signal: CancellationToken | None,
+    *,
+    provider: ModelProvider,
+    model: str,
+    system: str,
+    messages: list[AgentMessage],
+    tools: list[AgentTool],
+    signal: CancellationToken | None,
 ) -> AsyncIterator[AgentEvent]:
     # 将底层模型提供商（Provider）返回的原始流式事件，统一转换为上层 Agent 框架所需的标准事件格式
     source: AsyncIterator[AssistantMessageEvent] = provider.stream_response(
@@ -253,7 +326,7 @@ async def _assistant_events(
         messages=messages,
         tools=tools,
         signal=signal,
-    ) # 调用具体的模型提供商接口，获取一个原始的异步事件迭代器
+    )  # 调用具体的模型提供商接口，获取一个原始的异步事件迭代器
     started = False
 
     # Provider 返回的 source 是本层持有的子流。外层提前结束时先关闭 source，
@@ -294,10 +367,11 @@ def _provider_context(messages: list[AgentMessage]) -> list[AgentMessage]:
         )
     ]
 
+
 async def _execute_tool_call(
-        call: ToolCall,
-        tools: Mapping[str, AgentTool],
-        signal: CancellationToken | None,
+    call: ToolCall,
+    tools: Mapping[str, AgentTool],
+    signal: CancellationToken | None,
 ) -> AsyncIterator[AgentEvent]:
     yield ToolExecutionStartEvent(
         tool_call_id=call.id,
@@ -327,6 +401,7 @@ async def _execute_tool_call(
     )
     yield MessageStartEvent(message=message)
     yield MessageEndEvent(message=message)
+
 
 async def _wait_for_cancel(signal: CancellationToken) -> None:
     while not signal.is_cancelled():

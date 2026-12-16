@@ -5,13 +5,22 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from minitau_agent.events import (
+    AgentEndEvent,
     AgentEvent,
+    AgentStartEvent,
     CompactionEndEvent,
     CompactionStartEvent,
+    ExperienceRetrievedEvent,
+    ExperienceSavedEvent,
+    GuardTriggeredEvent,
     MessageEndEvent,
     MessageUpdateEvent,
+    PolicyWarningEvent,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
+    VerificationResultEvent,
+    VerificationRetryEvent,
+    VerificationStartedEvent,
 )
 from minitau_agent.message import AssistantMessage
 from minitau_agent.provider_events import TextDeltaEvent
@@ -22,16 +31,21 @@ type Emit = Callable[[str, bool], None]
 
 class EventRenderer:
     """把 Agent 循环广播出来的事件（minitau_agent/events.py 里那些 pydantic 事件）翻译成终端输出"""
+
     def __init__(
         self,
         *,
         emit_line: Emit,
         emit_chunk: Emit,
         streaming: bool,
+        defer_final_text: bool = False,
     ) -> None:
         self._emit_line = emit_line
         self._emit_chunk = emit_chunk
         self._streaming = streaming
+        self._defer = defer_final_text
+        self._buffered_final_text = ""
+        self._checking = False
 
         # 当前这一条助手消息已经展示过的正文。
         self._printed_text = ""
@@ -44,7 +58,50 @@ class EventRenderer:
 
     def render(self, event: AgentEvent) -> None:
         """消费一个事件；事件到来时即可调用，不等待整轮结束。"""
+        if isinstance(event, VerificationStartedEvent):
+            self._checking = True
+            self._emit_line(f"Verifying {event.item_count} items ({event.source})", True)
+            return
+        if isinstance(event, VerificationRetryEvent):
+            self._buffered_final_text = ""
+            self._emit_line(
+                f"Retry {event.attempt}/{event.max_attempts} {event.missing_summary}", True
+            )
+            return
+        if isinstance(event, VerificationResultEvent):
+            if event.failed_count + event.pending_count + event.stale_count:
+                self.exit_code = 1
+            elif self._buffered_final_text:
+                self._emit_line(self._buffered_final_text, False)
+            self._buffered_final_text = ""
+            self._emit_line(event.report_text, True)
+            return
+        if isinstance(event, AgentStartEvent):
+            self.exit_code = 0
+            self._buffered_final_text = ""
+        if isinstance(event, AgentEndEvent):
+            if self._buffered_final_text and not self._checking and not self.exit_code:
+                self._emit_line(self._buffered_final_text, False)
+            self._buffered_final_text = ""
+            self._checking = False
+        if isinstance(event, PolicyWarningEvent):
+            self._emit_line(f"{event.module}: {event.message}", True)
+            return
+        if isinstance(event, ExperienceRetrievedEvent):
+            self._emit_line(f"Memory ({event.source}) retrieved {event.count}", True)
+            return
+        if isinstance(event, ExperienceSavedEvent):
+            self._emit_line(
+                f"Memory saved {event.saved_count}, updated {event.updated_count}", True
+            )
+            return
+        if isinstance(event, GuardTriggeredEvent):
+            self._close_line()
+            self._emit_line(f"{event.detector} ({event.repeat_count}) {event.summary}", True)
+            return
         if isinstance(event, MessageUpdateEvent):
+            if self._defer:
+                return
             nested = event.assistant_message_event
 
             if self._streaming and isinstance(nested, TextDeltaEvent) and nested.delta:
@@ -57,6 +114,17 @@ class EventRenderer:
 
         if isinstance(event, MessageEndEvent):
             if isinstance(event.message, AssistantMessage):
+                if self._defer:
+                    self._buffered_final_text = ""
+                    if event.message.stop_reason == "stop" and not event.message.tool_calls:
+                        self._buffered_final_text = event.message.text
+                        return
+                    if event.message.stop_reason == "length" and self._checking:
+                        self._emit_line("Response truncated before verification.", True)
+                        self.exit_code = 1
+                        return
+                    if event.message.tool_calls or event.message.stop_reason == "toolUse":
+                        return
                 self._finish_assistant_message(event.message)
             return
 
@@ -124,13 +192,15 @@ class EventRenderer:
 
     def _close_line(self) -> None:
         """上一条正文是增量输出的、结尾没有换行，
-        后面要打 stderr 状态行或换 emit_line 时，先把它收尾，避免状态行粘在正文后面 """
+        后面要打 stderr 状态行或换 emit_line 时，先把它收尾，避免状态行粘在正文后面"""
         if self._line_open:
             self._emit_chunk("\n", False)
             self._line_open = False
 
     def finish(self) -> int:
-        """一个 prompt 或 compact 的事件迭代器结束后调用。 """
+        """一个 prompt 或 compact 的事件迭代器结束后调用。"""
         self._close_line()
         self._printed_text = ""
+        self._buffered_final_text = ""
+        self._checking = False
         return self.exit_code

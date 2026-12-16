@@ -17,36 +17,47 @@ from minitau_agent.tools import AgentToolResult
 from minitau_agent.types import JSONValue
 
 
-#生命周期事件
+# 生命周期事件
 class AgentStartEvent(WireModel):
     type: Literal["agent_start"] = "agent_start"
+
+
 # Agent 任务会话正式启动
 class AgentEndEvent(WireModel):
     type: Literal["agent_end"] = "agent_end"
     messages: list[AgentMessage] = Field(default_factory=list)
 
+
 class TurnStartEvent(WireModel):
     type: Literal["turn_start"] = "turn_start"
+
+
 # `turn_start` → 模型生成消息（流式）→ 调用工具 → 工具返回结果 → `turn_end`
 class TurnEndEvent(WireModel):
     type: Literal["turn_end"] = "turn_end"
     message: AgentMessage
     tool_results: list[ToolResultMessage] = Field(default_factory=list)
 
+
 # 消息事件
 class MessageStartEvent(WireModel):
     type: Literal["message_start"] = "message_start"
     message: AgentMessage
+
+
 # 一条 Agent 消息开始生成
 class MessageUpdateEvent(WireModel):
     type: Literal["message_update"] = "message_update"
     message: AgentMessage
     assistant_message_event: AssistantMessageEvent
+
+
 # `assistant_message_event`：
 # **直接嵌入一条底层模型流式事件**（可以是 `text_delta` / `toolcall_delta` / `text_end`…
 class MessageEndEvent(WireModel):
     type: Literal["message_end"] = "message_end"
     message: AgentMessage
+
 
 # 工具执行阶段
 # 区分两个概念：
@@ -60,12 +71,14 @@ class ToolExecutionStartEvent(WireModel):
     tool_name: str
     args: dict[str, JSONValue] = Field(default_factory=dict)
 
+
 class ToolExecutionUpdateEvent(WireModel):
     type: Literal["tool_execution_update"] = "tool_execution_update"
     tool_call_id: str
     tool_name: str
     args: dict[str, JSONValue] = Field(default_factory=dict)
     partial_result: AgentToolResult
+
 
 class ToolExecutionEndEvent(WireModel):
     type: Literal["tool_execution_end"] = "tool_execution_end"
@@ -74,19 +87,76 @@ class ToolExecutionEndEvent(WireModel):
     result: AgentToolResult
     is_error: bool
 
+
 # 上下文压缩阶段
 type CompactionReason = Literal["auto", "manual"]
+
 
 class CompactionStartEvent(WireModel):
     type: Literal["compaction_start"] = "compaction_start"
     reason: CompactionReason
 
+
 class CompactionEndEvent(WireModel):
     type: Literal["compaction_end"] = "compaction_end"
     reason: CompactionReason
     aborted: bool = False
-    skipped: bool = False # skipped=True 表示根本没有可压缩的历史
+    skipped: bool = False  # skipped=True 表示根本没有可压缩的历史
     error_message: str | None = None
+
+
+class GuardTriggeredEvent(WireModel):
+    type: Literal["guard_triggered"] = "guard_triggered"
+    detector: str
+    level: int
+    repeat_count: int
+    summary: str
+    stopped: bool = False
+
+
+class ExperienceRetrievedEvent(WireModel):
+    type: Literal["experience_retrieved"] = "experience_retrieved"
+    count: int
+    experience_ids: list[str]
+    source: Literal["task_start", "reflection"]
+
+
+class ExperienceSavedEvent(WireModel):
+    type: Literal["experience_saved"] = "experience_saved"
+    saved_count: int
+    updated_count: int
+    skipped_reason: str | None = None
+
+
+class VerificationStartedEvent(WireModel):
+    type: Literal["verification_started"] = "verification_started"
+    item_count: int
+    source: Literal["llm", "rules"]
+
+
+class VerificationResultEvent(WireModel):
+    type: Literal["verification_result"] = "verification_result"
+    passed: bool
+    passed_count: int
+    failed_count: int
+    pending_count: int
+    stale_count: int
+    unknown_count: int
+    report_text: str
+
+
+class VerificationRetryEvent(WireModel):
+    type: Literal["verification_retry"] = "verification_retry"
+    attempt: int
+    max_attempts: int
+    missing_summary: str
+
+
+class PolicyWarningEvent(WireModel):
+    type: Literal["policy_warning"] = "policy_warning"
+    module: str
+    message: str
+
 
 type AgentEvent = Annotated[
     AgentStartEvent
@@ -100,6 +170,13 @@ type AgentEvent = Annotated[
     | ToolExecutionUpdateEvent
     | ToolExecutionEndEvent
     | CompactionEndEvent
-    | CompactionStartEvent,
+    | CompactionStartEvent
+    | GuardTriggeredEvent
+    | ExperienceRetrievedEvent
+    | ExperienceSavedEvent
+    | VerificationStartedEvent
+    | VerificationResultEvent
+    | VerificationRetryEvent
+    | PolicyWarningEvent,
     Field(discriminator="type"),
 ]

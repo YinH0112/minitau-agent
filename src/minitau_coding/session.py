@@ -11,6 +11,7 @@ from minitau_agent.context_window import (
     estimate_context_usage,
 )
 from minitau_agent.events import AgentEvent
+from minitau_agent.execution import SelfImprovementConfig
 from minitau_agent.harness import AgentHarness, AgentHarnessConfig
 from minitau_agent.message import AgentMessage, AssistantMessage, ToolResultMessage
 from minitau_agent.provider import ModelProvider
@@ -43,7 +44,7 @@ class CodingSessionConfig:
     # 由应用入口提供，负责依据本地设置创建并管理新 Provider。
     # Session 仍然只借用实例，离线测试或嵌入式调用可以不提供。
     provider_factory: Callable[[str | None], tuple[ModelProvider, str]] | None = None
-
+    self_improvement: SelfImprovementConfig = SelfImprovementConfig()
 
 def _effective_config(
     launch: CodingSessionConfig,
@@ -146,6 +147,9 @@ def _build_harness_config(
         model=config.model,
         system=system,
         tools=tools,
+        self_improvement=config.self_improvement,
+        workspace_root=config.cwd,
+        session_id=storage.path.stem,
         storage=storage,
         context_window_tokens=config.context_window_tokens,
     )
@@ -355,6 +359,10 @@ class CodingSession:
             context_window_tokens=window,
             is_running=self.is_running,
         )
+
+    @property
+    def verification_enabled(self)->bool:
+        return self._config.self_improvement.verification_enabled
 
     def prompt(self, text: str) -> AsyncIterator[AgentEvent]:
         return self._harness.prompt(text)

@@ -8,6 +8,7 @@ from datetime import datetime
 
 from minitau_agent.async_iterators import closing_async_iterator
 from minitau_agent.events import AgentEvent, CompactionEndEvent
+from minitau_agent.experience.storage import ExperienceStore
 from minitau_coding.provider_runtime import ProviderRuntime
 from minitau_coding.session import CodingSession
 from minitau_coding.session_manager import SessionManager
@@ -15,7 +16,7 @@ from minitau_coding.session_manager import SessionManager
 # 事件接收器由调用方提供。命令层不知道事件最终要打印到哪里。
 type EventSink = Callable[[AgentEvent], Awaitable[None]]
 # 零件 1：type X = ... 明确告诉读代码的人和类型检查器——这是一个类型别名
-# 零件 2：Callable[[AgentEvent], R] 
+# 零件 2：Callable[[AgentEvent], R]
 #    这个东西是一个函数/可调用对象，它：
 #    接收 1 个参数，类型是 AgentEvent；
 #    返回一个 Awaitable[None]
@@ -25,22 +26,25 @@ type EventSink = Callable[[AgentEvent], Awaitable[None]]
 #    [None]：等待完成后不返回有效数据（返回 None）。
 #    合起来 Awaitable[None] ≈ “一个 async def ... -> None 形式的函数调用结果”
 
+
 @dataclass(frozen=True, slots=True)
 class CommandContext:
     """命令执行的“工作台”
-操作当前会话（session.prompt(...)、session.cancel()）；
-创建/恢复会话（manager）；
-向界面推送事件（on_event)
+    操作当前会话（session.prompt(...)、session.cancel()）；
+    创建/恢复会话（manager）；
+    向界面推送事件（on_event)
     """
-    session: CodingSession # 当前聊天会话
-    manager: SessionManager # 会话管理器
-    on_event: EventSink # 事件回调
+
+    session: CodingSession  # 当前聊天会话
+    manager: SessionManager  # 会话管理器
+    on_event: EventSink  # 事件回调
     provider_runtime: ProviderRuntime | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class CommandResult:
     """命令执行的“回执单”"""
+
     handled: bool  # 必填：这个命令我处理了吗？
     message: str | None = None  # 可选：要给用户显示的提示文字
     exit_requested: bool = False  # 可选：是否要退出程序（如 /quit）
@@ -58,6 +62,7 @@ class CommandSpec:
     """命令的“登记卡片”
     把一条命令的全部元信息（叫什么、怎么用、干什么、谁来干）捆在一张卡片上。系统内部就是一个命令表
     """
+
     name: str
     usage: str
     help: str
@@ -76,10 +81,7 @@ async def _help(context: CommandContext, argument: str) -> CommandResult:
     if error is not None:
         return error
 
-    lines = [
-        f"{spec.usage} — {spec.help}"
-        for spec in COMMANDS.values()
-    ]
+    lines = [f"{spec.usage} — {spec.help}" for spec in COMMANDS.values()]
     return CommandResult(handled=True, message="\n".join(lines))
 
 
@@ -106,21 +108,17 @@ async def _sessions(context: CommandContext, argument: str) -> CommandResult:
     if error is not None:
         return error
 
-    summaries = await context.manager.list_sessions(
-        current_session_id=context.session.session_id
-    )
+    summaries = await context.manager.list_sessions(current_session_id=context.session.session_id)
     if not summaries:
         return CommandResult(handled=True, message="No sessions found.")
 
     lines: list[str] = []
     for item in summaries:
         marker = "*" if item.is_current else " "
-        updated = datetime.fromtimestamp(
-            item.updated_at_ns / 1_000_000_000
-        ).strftime("%Y-%m-%d %H:%M:%S")
-        lines.append(
-            f"{marker} {item.session_id}  {updated}  {item.title}"
+        updated = datetime.fromtimestamp(item.updated_at_ns / 1_000_000_000).strftime(
+            "%Y-%m-%d %H:%M:%S"
         )
+        lines.append(f"{marker} {item.session_id}  {updated}  {item.title}")
 
     return CommandResult(handled=True, message="\n".join(lines))
 
@@ -207,6 +205,7 @@ async def _exit(context: CommandContext, argument: str) -> CommandResult:
     # 这里只返回退出意图。关闭 Provider 是应用入口或 REPL 的职责。
     return CommandResult(handled=True, exit_requested=True)
 
+
 async def _model(context: CommandContext, argument: str) -> CommandResult:
     """无参数查询当前模型；有参数切换下一轮使用的模型。"""
     if not argument:
@@ -231,6 +230,7 @@ async def _model(context: CommandContext, argument: str) -> CommandResult:
         message=f"Current model: {context.session.status.model}",
     )
 
+
 async def _config(context: CommandContext, argument: str) -> CommandResult:
     """只返回向导请求，让 REPL 在 idle 中读取输入，避免 SIGINT 被活动任务吞掉。"""
     if context.provider_runtime is None:
@@ -241,9 +241,7 @@ async def _config(context: CommandContext, argument: str) -> CommandResult:
     name = parts[0].lower() if parts else None
     if name is not None:
         context.provider_runtime.validate_name(name)
-    return CommandResult(
-        handled=True, configuration_requested=True, provider_to_configure=name
-    )
+    return CommandResult(handled=True, configuration_requested=True, provider_to_configure=name)
 
 
 async def _provider(context: CommandContext, argument: str) -> CommandResult:
@@ -269,6 +267,7 @@ async def _provider(context: CommandContext, argument: str) -> CommandResult:
         handled=True, message=f"当前供应商：{name}；模型：{context.session.status.model}"
     )
 
+
 async def _tree(context: CommandContext, argument: str) -> CommandResult:
     error = _reject_extra(argument, "/tree")
     if error is not None:
@@ -284,14 +283,8 @@ async def _tree(context: CommandContext, argument: str) -> CommandResult:
     lines: list[str] = []
     for choice in choices:
         marker = "*" if choice.active else " "
-        parent = (
-            choice.branch_parent_id[:8]
-            if choice.branch_parent_id is not None
-            else "root"
-        )
-        lines.append(
-            f"{marker} {choice.entry_id}  <- {parent}  {choice.label}"
-        )
+        parent = choice.branch_parent_id[:8] if choice.branch_parent_id is not None else "root"
+        lines.append(f"{marker} {choice.entry_id}  <- {parent}  {choice.label}")
 
     return CommandResult(handled=True, message="\n".join(lines))
 
@@ -311,13 +304,57 @@ async def _branch(context: CommandContext, argument: str) -> CommandResult:
         message=f"Active branch: {entry_id}",
     )
 
+
+async def _memory(context: CommandContext, argument: str) -> CommandResult:
+    store = ExperienceStore(context.manager.cwd)
+    op, _, arg = argument.strip().partition(" ")
+    arg = arg.strip()
+    try:
+        store.load()
+        for warning in store.warnings:
+            await context.on_event(warning)
+        rows = sorted(store.records, key=lambda r: r.updated_at, reverse=True)
+        if op == "stats" and not arg:
+            message = (
+                f"Total {len(rows)}, successes {sum(r.success_count for r in rows)}, "
+                f"failures {sum(r.failure_count for r in rows)}"
+            )
+        elif not op or (op == "search" and arg):
+            if arg:
+                rows = [
+                    r
+                    for r in rows
+                    if arg.casefold() in " ".join([*r.keywords, r.action, r.condition]).casefold()
+                ]
+            message = f"Total {len(rows)}\n" + "\n".join(
+                f"{r.id} {r.kind} {r.action}" for r in (rows if arg else rows[:10])
+            )
+        elif op in {"show", "forget"} and arg:
+            item = next((r for r in rows if r.id == arg), None)
+            if item is None:
+                return CommandResult(True, error="Memory ID not found")
+            message = item.model_dump_json(indent=2)
+            if op == "forget":
+                store.records.remove(item)
+                store.save()
+                message = f"Forgot {item.id}"
+        else:
+            return CommandResult(
+                True, error="Usage: /memory [stats|search <text>|show <id>|forget <id>]"
+            )
+        return CommandResult(True, message=message)
+    except (OSError, ValueError):
+        return CommandResult(True, error="Memory unavailable")
+
+
 COMMANDS: dict[str, CommandSpec] = {
+    "memory": CommandSpec(
+        "memory", "/memory [stats|search|show|forget]", "Project memory.", _memory
+    ),
     "config": CommandSpec(
         "config", "/config [provider]", "Configure API key, endpoint and model.", _config
     ),
-    "provider": CommandSpec(
-        "provider", "/provider [name]", "List or switch providers.", _provider
-    ),
+    "provider": CommandSpec("provider", "/provider [name]", "List or switch providers.", _provider),
     "help": CommandSpec("help", "/help", "Show commands.", _help),
     "status": CommandSpec("status", "/status", "Show session status.", _status),
     "sessions": CommandSpec("sessions", "/sessions", "List sessions.", _sessions),

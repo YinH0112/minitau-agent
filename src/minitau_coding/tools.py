@@ -1,4 +1,4 @@
-"""Coding tools: read/write/edit/bash for local filesystem and shell."""
+"""Coding tools: read/write/edit/bash/glob/grep for a local project."""
 
 from __future__ import annotations
 
@@ -11,12 +11,16 @@ import os
 import signal  # 杀进程用（注意：与本文件内 None 参数无冲突）
 import subprocess
 import tempfile
-from collections.abc import Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from functools import cache
+from pathlib import Path, PureWindowsPath
 from time import monotonic
 
+from minitau_agent.async_iterators import closing_async_iterator
 from minitau_agent.provider import CancellationToken
+from minitau_agent.tool_registry import ToolRegistry
 from minitau_agent.tools import AgentTool, AgentToolResult
 from minitau_agent.types import JSONValue
 
@@ -964,16 +968,369 @@ def create_bash_tool(*, cwd: Path) -> AgentTool:
     )
 
 
+# 搜索只读，但也必须限制扫描量、文件大小与输出，避免占满一轮上下文。
+SEARCH_DEFAULT_RESULTS = 100
+SEARCH_MAX_RESULTS = 1000
+SEARCH_MAX_OUTPUT_BYTES = 50 * 1024
+SEARCH_MAX_FILE_BYTES = 1024 * 1024
+SEARCH_MAX_LINE_BYTES = 1000
+SEARCH_MAX_ENTRIES = 20_000
+SEARCH_MAX_DEPTH = 64
+SEARCH_SECONDS = 10.0
+SEARCH_IGNORED_NAMES = frozenset({
+    ".git", ".minitau", ".venv", "venv", "node_modules", "__pycache__",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache",
+})
+
+
+def _search_root(arguments: Mapping[str, JSONValue], cwd: Path) -> Path:
+    """复用现有 cwd 边界；显式指定私有/生成目录也不能绕过搜索忽略规则。"""
+    raw = arguments.get("path", ".")
+    if not isinstance(raw, str) or not raw:
+        raise ToolInputError("path must be a non-empty string")
+    root = _path_arg({"path": raw}, "path", cwd=cwd)
+    if not root.exists():
+        raise ToolInputError(f"Search path does not exist: {raw}")
+    if any(part in SEARCH_IGNORED_NAMES for part in root.relative_to(cwd).parts):
+        raise ToolInputError("Search path belongs to an ignored directory")
+    return root
+
+
+def _search_limit(arguments: Mapping[str, JSONValue]) -> int:
+    value = _optional_int_arg(arguments, "max_results")
+    value = SEARCH_DEFAULT_RESULTS if value is None else value
+    if not 1 <= value <= SEARCH_MAX_RESULTS:
+        raise ToolInputError(f"max_results must be between 1 and {SEARCH_MAX_RESULTS}")
+    return value
+
+
+def _glob_parts(pattern: str) -> tuple[str, ...]:
+    """把文件模式拆成路径段；兼容 Windows 分隔符，禁止模式跨越搜索根目录。"""
+    if not pattern or len(pattern) > 512:
+        raise ToolInputError("File pattern must contain 1 to 512 characters")
+    normalized = pattern.replace("\\", "/")
+    if normalized.startswith("/") or PureWindowsPath(normalized).drive:
+        raise ToolInputError("File pattern must be relative")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    parts = tuple(normalized.split("/"))
+    if len(parts) > 64 or any(part in {"", ".", ".."} for part in parts):
+        raise ToolInputError("File pattern contains an invalid path component")
+    return parts
+
+
+def _glob_matches(relative: str, patterns: tuple[str, ...]) -> bool:
+    """逐段匹配：* 不跨目录，独立的 ** 段可以消费零段或多段路径。"""
+    parts = tuple(relative.split("/"))
+
+    @cache
+    def match(pattern_index: int, path_index: int) -> bool:
+        # 缓存两个下标的结果，避免多个 ** 分支反复计算相同的匹配状态。
+        if pattern_index == len(patterns):
+            return path_index == len(parts)
+        token = patterns[pattern_index]
+        if token == "**":
+            # 左分支让 ** 匹配零段；右分支消费一段后继续使用当前 **。
+            return match(pattern_index + 1, path_index) or (
+                path_index < len(parts) and match(pattern_index, path_index + 1)
+            )
+        return (
+            path_index < len(parts)
+            and fnmatchcase(parts[path_index], token)
+            and match(pattern_index + 1, path_index + 1)
+        )
+
+    return match(0, 0)
+
+
+@dataclass(slots=True)
+class _SearchState:
+    """一次搜索的共享状态；遍历文件与扫描行共用预算和取消检查。"""
+    signal: CancellationToken | None
+    started_at: float = field(default_factory=monotonic)
+    steps: int = 0
+    visited_entries: int = 0
+    scanned_files: int = 0
+    stop_reason: str | None = None
+    skipped: dict[str, int] = field(default_factory=dict)
+
+    def skip(self, reason: str) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+
+    async def checkpoint(self) -> bool:
+        # 首次及每 64 次检查让出事件循环，允许取消任务和其他协程运行。
+        if self.steps % 64 == 0:
+            await asyncio.sleep(0)
+        self.steps += 1
+        if self.signal is not None and self.signal.is_cancelled():
+            # 协作取消返回部分结果；不主动抛 CancelledError 中断 loop 的结果回填。
+            self.stop_reason = "cancelled"
+            return False
+        if monotonic() - self.started_at >= SEARCH_SECONDS:
+            self.stop_reason = "time_limit"
+            return False
+        return self.stop_reason is None
+
+
+async def _search_files(root: Path, cwd: Path, state: _SearchState) -> AsyncIterator[Path]:
+    """有界、稳定顺序的深度优先遍历；发现的链接和 junction 不继续访问。
+
+    目录先收集再排序；超过扫描预算时可能尚未产出当前目录中的文件。
+    文件系统调用仍是同步的，检查点提供协作取消，不能强行中断单次磁盘操作。
+    """
+    stack = [(root, 0)]
+    while stack:
+        if not await state.checkpoint():
+            return
+        current, depth = stack.pop()
+        if depth > SEARCH_MAX_DEPTH:
+            state.skip("depth_limit")
+            continue
+        try:
+            if current.is_symlink() or current.is_junction():
+                continue
+            if not current.resolve().is_relative_to(cwd):
+                continue
+            if current.is_file():
+                yield current
+                continue
+            children: list[tuple[str, Path]] = []
+            # scandir 的 with 在正常结束、取消或异常时都会关闭目录句柄。
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if not await state.checkpoint():
+                        return
+                    if state.visited_entries >= SEARCH_MAX_ENTRIES:
+                        state.stop_reason = "scan_limit"
+                        return
+                    state.visited_entries += 1
+                    if entry.name in SEARCH_IGNORED_NAMES:
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        path = Path(entry.path)
+                        if path.is_junction() or not path.resolve().is_relative_to(cwd):
+                            continue
+                        is_directory = entry.is_dir(follow_symlinks=False)
+                        if is_directory or entry.is_file(follow_symlinks=False):
+                            key = entry.name + ("/" if is_directory else "")
+                            children.append((key, path))
+                    except (OSError, RuntimeError):
+                        state.skip("unreadable")
+            # 栈是后进先出，逆序入栈才能按稳定的路径顺序访问。
+            children.sort(key=lambda item: item[0])
+            stack.extend((path, depth + 1) for _key, path in reversed(children))
+        except (OSError, RuntimeError):
+            state.skip("unreadable")
+
+
+class _SearchOutput:
+    """同时收集给模型的文本和给 UI/测试的结构化记录，两者共享数量限制。"""
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.lines: list[str] = []
+        self.records: list[JSONValue] = []
+        self.used_bytes = 0
+
+    def add(self, line: str, record: JSONValue, state: _SearchState) -> bool:
+        # 在发现第 N+1 个匹配时才判定超量；恰好 N 个匹配仍是完整结果。
+        if len(self.records) >= self.limit:
+            state.stop_reason = "result_limit"
+            return False
+        size = len(line.encode("utf-8")) + (1 if self.lines else 0)
+        # 给统计和继续搜索提示预留空间，正文不能独占全部预算。
+        if self.used_bytes + size > SEARCH_MAX_OUTPUT_BYTES - 2048:
+            state.stop_reason = "output_limit"
+            return False
+        self.lines.append(line)
+        self.records.append(record)
+        self.used_bytes += size
+        return True
+
+    def finish(self, state: _SearchState) -> AgentToolResult:
+        # loop 仅将 content 写回模型；限制和跳过原因必须也写进文本，不能只放 details。
+        notes = [f"Returned {len(self.records)} matches."]
+        if state.stop_reason is not None:
+            notes.append(
+                f"Search incomplete: {state.stop_reason}. Narrow path/pattern or include."
+            )
+        if state.skipped:
+            skipped = ", ".join(f"{name}={count}" for name, count in sorted(state.skipped.items()))
+            notes.append(f"Skipped: {skipped}.")
+        return AgentToolResult(
+            content=("\n".join(self.lines) or "(no matches)") + "\n\n" + "\n".join(notes),
+            details={
+                "matches": self.records,
+                "count": len(self.records),
+                "truncated": state.stop_reason is not None,
+                "cancelled": state.stop_reason == "cancelled",
+                "stop_reason": state.stop_reason,
+                "visited_entries": state.visited_entries,
+                "scanned_files": state.scanned_files,
+                "skipped": {name: count for name, count in state.skipped.items()},
+            },
+        )
+
+
+def create_glob_tool(*, cwd: Path) -> AgentTool:
+    """绑定会话目录，构造文件名搜索工具；结果路径统一相对 cwd。"""
+    cwd = cwd.resolve()
+
+    async def execute(
+        arguments: Mapping[str, JSONValue], signal: CancellationToken | None = None
+    ) -> AgentToolResult:
+        patterns = _glob_parts(_str_arg(arguments, "pattern"))
+        root = _search_root(arguments, cwd)
+        if not root.is_dir():
+            raise ToolInputError("glob path must be a directory")
+        output = _SearchOutput(_search_limit(arguments))
+        state = _SearchState(signal)
+        source = _search_files(root, cwd, state)
+        # break 不保证自动关闭子异步生成器；上下文管理器确保提前结束也释放资源。
+        async with closing_async_iterator(source):
+            async for path in source:
+                if _glob_matches(path.relative_to(root).as_posix(), patterns):
+                    relative = path.relative_to(cwd).as_posix()
+                    if not output.add(relative, relative, state):
+                        break
+        return output.finish(state)
+
+    return AgentTool(
+        name="glob",
+        description=(
+            "Find files by a case-sensitive glob pattern relative to path. "
+            "* matches one component; ** matches zero or more directories. "
+            "Common generated/private directories and symlinks are skipped. "
+            "Results are bounded; narrow the pattern if incomplete."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string", "description": "Example: **/*.py"},
+                "path": {"type": "string", "description": "Directory under cwd; default ."},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": SEARCH_MAX_RESULTS},
+            },
+            "required": ["pattern"],
+        },
+        execute_fn=execute,
+        execute_with_signal=execute,
+        prompt_snippet="Find project files by name or glob pattern.",
+        prompt_guidelines=("Use glob to discover file paths before reading unfamiliar files.",),
+    )
+
+
+def create_grep_tool(*, cwd: Path) -> AgentTool:
+    """绑定会话目录，构造 UTF-8 字面搜索工具；每个匹配行产生一条记录。"""
+    cwd = cwd.resolve()
+
+    async def execute(
+        arguments: Mapping[str, JSONValue], signal: CancellationToken | None = None
+    ) -> AgentToolResult:
+        pattern = _str_arg(arguments, "pattern")
+        if not pattern or len(pattern) > 1024 or "\n" in pattern or "\r" in pattern:
+            raise ToolInputError("grep pattern must be a non-empty, single-line literal (max 1024)")
+        ignore_case = arguments.get("ignore_case", False)
+        if not isinstance(ignore_case, bool):
+            raise ToolInputError("ignore_case must be a boolean")
+        include = arguments.get("include", "**/*")
+        if not isinstance(include, str):
+            raise ToolInputError("include must be a string")
+        patterns = _glob_parts(include)
+        root = _search_root(arguments, cwd)
+        if not root.is_file() and not root.is_dir():
+            raise ToolInputError("grep path must be a file or directory")
+        base = root.parent if root.is_file() else root
+        # include 相对搜索目录匹配；单文件搜索时则相对其父目录匹配。
+        needle = pattern.casefold() if ignore_case else pattern
+        output = _SearchOutput(_search_limit(arguments))
+        state = _SearchState(signal)
+        source = _search_files(root, cwd, state)
+        async with closing_async_iterator(source):
+            async for path in source:
+                if not _glob_matches(path.relative_to(base).as_posix(), patterns):
+                    continue
+                state.scanned_files += 1
+                try:
+                    # 读上限 + 1 字节即可识别超限，不需要把大文件全读入内存。
+                    with path.open("rb") as handle:
+                        data = handle.read(SEARCH_MAX_FILE_BYTES + 1)
+                    if len(data) > SEARCH_MAX_FILE_BYTES:
+                        state.skip("large_file")
+                        continue
+                    if b"\x00" in data:
+                        state.skip("binary")
+                        continue
+                    # 去掉 UTF-8 BOM 并统一换行；与 read 的一基行号保持一致。
+                    text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+                except UnicodeDecodeError:
+                    state.skip("non_utf8")
+                    continue
+                except OSError:
+                    state.skip("unreadable")
+                    continue
+                relative = path.relative_to(cwd).as_posix()
+                for line_number, line in enumerate(text.split("\n"), start=1):
+                    # 不用 splitlines()：它还会拆 Unicode 分隔符，造成 grep/read 行号不一致。
+                    if not await state.checkpoint():
+                        break
+                    haystack = line.casefold() if ignore_case else line
+                    if needle not in haystack:
+                        continue
+                    encoded = line.encode("utf-8")
+                    # 按字节截断后丢弃不完整 UTF-8 尾部，避免半个汉字变成替换字符。
+                    clipped = len(encoded) > SEARCH_MAX_LINE_BYTES
+                    excerpt = encoded[:SEARCH_MAX_LINE_BYTES].decode("utf-8", errors="ignore")
+                    suffix = " [line truncated; use read with this line number]" if clipped else ""
+                    record: dict[str, JSONValue] = {
+                        "path": relative, "line": line_number,
+                        "text": excerpt, "text_truncated": clipped,
+                    }
+                    if not output.add(f"{relative}:{line_number}:{excerpt}{suffix}", record, state):
+                        break
+                if state.stop_reason is not None:
+                    break
+        return output.finish(state)
+
+    return AgentTool(
+        name="grep",
+        description=(
+            "Search UTF-8 text for a literal string, one result per matching line. "
+            "This tool does not interpret regular expressions. include is a file glob. "
+            "Files above 1 MiB, binary/non-UTF-8 files and symlinks are skipped. "
+            "Results contain cwd-relative paths and 1-based line numbers."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string", "description": "Literal text to find"},
+                "path": {"type": "string", "description": "File or directory under cwd; default ."},
+                "include": {"type": "string", "description": "File glob; default **/*"},
+                "ignore_case": {"type": "boolean", "description": "Default false"},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": SEARCH_MAX_RESULTS},
+            },
+            "required": ["pattern"],
+        },
+        execute_fn=execute,
+        execute_with_signal=execute,
+        prompt_snippet="Find literal text in project files with file paths and line numbers.",
+        prompt_guidelines=("Use grep to locate relevant code, then read the surrounding lines.",),
+    )
+
+
 def create_coding_tools(*, cwd: str | Path | None = None) -> list[AgentTool]:
     """会话级工具集：cwd 只在工厂时刻解析一次。
 
     - 工具不是全局单例，每次会话/new 一组——路径边界跟着会话走
-    - cli 是唯一调用方；测试想注入假工具时直接构造 AgentTool 列表即可
+    - CodingSession 同时把这组工具交给系统提示词和 Harness，避免展示与执行不一致
+    - 注册表拒绝重名；测试也可以直接构造 AgentTool 列表交给 Harness
     """
     root = Path.cwd() if cwd is None else Path(cwd)
-    return [
+    return ToolRegistry([
         create_read_tool(cwd=root),
         create_write_tool(cwd=root),
         create_edit_tool(cwd=root),
         create_bash_tool(cwd=root),
-    ]
+        create_glob_tool(cwd=root),
+        create_grep_tool(cwd=root),
+    ]).as_list()
