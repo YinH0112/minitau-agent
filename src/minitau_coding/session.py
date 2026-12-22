@@ -364,6 +364,16 @@ class CodingSession:
     def verification_enabled(self)->bool:
         return self._config.self_improvement.verification_enabled
 
+    @property
+    def self_improvement(self) -> SelfImprovementConfig:
+        return self._config.self_improvement
+
+    def set_self_improvement(self, config: SelfImprovementConfig) -> None:
+        """Update runtime self-improvement flags for subsequent turns."""
+        self._ensure_idle("change controls")
+        self._config = replace(self._config, self_improvement=config)
+        self._harness.config.self_improvement = config
+
     def prompt(self, text: str) -> AsyncIterator[AgentEvent]:
         return self._harness.prompt(text)
 

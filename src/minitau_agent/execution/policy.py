@@ -56,7 +56,13 @@ class CompositeExecutionPolicy:
     """One instance per prompt, independent of durable/compacted message history."""
 
     def __init__(
-        self, config: SelfImprovementConfig, provider: ModelProvider, model: str, root: Path | None
+        self,
+        config: SelfImprovementConfig,
+        provider: ModelProvider,
+        model: str,
+        root: Path | None,
+        *,
+        verification_rules_only: bool = False,
     ):
         self.provider = provider
         self.model = model
@@ -66,6 +72,7 @@ class CompositeExecutionPolicy:
         self.intervened = 0
         self.user = ""
         self.config = config
+        self.verification_rules_only = verification_rules_only
         self.recorder = ExecutionTraceRecorder(config.max_trace_steps)
         self.detector = LoopDetector(config.repeat_threshold)
         self.hit: Hit | None = None
@@ -94,7 +101,7 @@ class CompositeExecutionPolicy:
             return
         if self.config.verification_enabled and (items := checklist.rules(user_input)):
             source: Literal["llm", "rules"] = "rules"
-            if type(self.provider).__name__ != "DemoProvider":
+            if not self.verification_rules_only and type(self.provider).__name__ != "DemoProvider":
                 try:
                     raw = await request_json(
                         self.provider,

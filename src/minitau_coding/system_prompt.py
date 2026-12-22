@@ -15,12 +15,19 @@ DEFAULT_IDENTITY = (
 )
 
 DEFAULT_GUIDELINES = (
-    "Inspect relevant files before making changes.",
-    "Prefer small and focused changes.",
-    "Do not claim that commands succeeded unless their results were observed.",
-    "Keep explanations concise and reference file paths clearly.",
-)
 
+    "Call tools directly without preamble or narration when taking action.",
+
+    "For large Python files, inspect outline/symbol with read before reading full ranges.",
+
+    "Prefer small, focused edits; batch changes in one file into one edit call.",
+    "For large block rewrites or deletions, use edit with startLine/endLine/anchor instead of echoing oldText.",
+
+    "Use bash (e.g. formatters or short scripts) for mechanical multi-file edits.",
+
+    "Do not claim commands succeeded without observed results.",
+    "In the final reply, state only changed paths, verification results, and open risks; do not repeat full diffs or code blocks already written.",
+)
 @dataclass(frozen=True, slots=True)
 class BuildSystemPromptOptions:
     cwd: Path

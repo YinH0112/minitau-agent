@@ -23,6 +23,8 @@ from minitau_agent.provider import CancellationToken
 from minitau_agent.tool_registry import ToolRegistry
 from minitau_agent.tools import AgentTool, AgentToolResult
 from minitau_agent.types import JSONValue
+from minitau_coding.ast_read import extract_python_symbol, format_python_outline
+from minitau_coding.bash_distill import distill_bash_output
 
 
 class ToolInputError(ValueError):
@@ -64,6 +66,26 @@ def _optional_float_arg(arguments: Mapping[str, JSONValue], name: str) -> float 
     if not math.isfinite(value):
         raise ToolInputError(f"{name} must be finite")
     return value
+
+def _optional_bool_arg(arguments: Mapping[str, JSONValue], name: str) -> bool:
+    """Extract an optional boolean argument (defaults to False)."""
+    value = arguments.get(name)
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise ToolInputError(f"{name} must be a boolean, got {type(value).__name__}")
+    return value
+
+
+def _optional_str_arg(arguments: Mapping[str, JSONValue], name: str) -> str | None:
+    """Extract an optional string argument."""
+    value = arguments.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ToolInputError(f"{name} must be a string, got {type(value).__name__}")
+    return value
+
 
 def _path_arg(arguments: Mapping[str, JSONValue], name: str, *, cwd: Path) -> Path:
     """Resolve a path argument relative to cwd, with boundary check."""
@@ -177,11 +199,17 @@ def create_read_tool(*, cwd: Path) -> AgentTool:
         path = _path_arg(arguments, "path", cwd=cwd)
         offset = _optional_int_arg(arguments, "offset")
         limit = _optional_int_arg(arguments, "limit")
+        outline = _optional_bool_arg(arguments, "outline")
+        symbol = _optional_str_arg(arguments, "symbol")
 
         if offset is not None and offset < 0:
             raise ToolInputError("offset must be at least 0")
         if limit is not None and limit < 1:
             raise ToolInputError("limit must be at least 1")
+        if outline and symbol is not None:
+            raise ToolInputError("Cannot use outline=True and symbol together")
+        if symbol is not None and not symbol.strip():
+            raise ToolInputError("symbol must be a non-empty string")
 
         if not path.exists():
             raise ToolInputError(f"File not found: {path}")
@@ -194,6 +222,57 @@ def create_read_tool(*, cwd: Path) -> AgentTool:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         all_lines = text.split("\n")
         total_lines = len(all_lines)
+
+        outline_note: str | None = None
+        if outline:
+            if path.suffix.lower() != ".py":
+                outline_note = (
+                    f"[outline is only supported for Python (.py) files, got {path.name}; "
+                    "falling back to normal read.]"
+                )
+            else:
+                try:
+                    outline_text = format_python_outline(text, path=str(path))
+                except ValueError as exc:
+                    outline_note = f"[outline skipped: {exc}; falling back to normal read.]"
+                else:
+                    truncation = truncate_head(
+                        outline_text, max_lines=MAX_LINES, max_bytes=MAX_BYTES
+                    )
+                    return AgentToolResult(
+                        content=truncation.content,
+                        details={
+                            "path": str(path),
+                            "total_lines": total_lines,
+                            "output_lines": truncation.output_lines,
+                            "truncated": truncation.truncated,
+                            "truncated_by": truncation.truncated_by,
+                            "outline": True,
+                        },
+                    )
+        elif symbol is not None:
+            if path.suffix.lower() != ".py":
+                raise ToolInputError(
+                    f"symbol extraction is only supported for Python (.py) files, got {path.name}"
+                )
+            try:
+                sym_start, sym_end, sym_text = extract_python_symbol(text, symbol)
+            except ValueError as exc:
+                raise ToolInputError(str(exc)) from exc
+            truncation = truncate_head(sym_text, max_lines=MAX_LINES, max_bytes=MAX_BYTES)
+            return AgentToolResult(
+                content=truncation.content,
+                details={
+                    "path": str(path),
+                    "total_lines": total_lines,
+                    "output_lines": truncation.output_lines,
+                    "truncated": truncation.truncated,
+                    "truncated_by": truncation.truncated_by,
+                    "symbol": symbol.strip(),
+                    "start_line": sym_start,
+                    "end_line": sym_end,
+                },
+            )
 
         # 1-indexed 行号语义转内部 0-indexed
         start_line = 0 if offset is None or offset == 0 else offset - 1
@@ -248,6 +327,9 @@ def create_read_tool(*, cwd: Path) -> AgentTool:
         else:
             output = truncation.content
 
+        if outline_note is not None:
+            output = f"{outline_note}\n\n{output}"
+
         return AgentToolResult(
             content=output,
             details={
@@ -283,6 +365,20 @@ def create_read_tool(*, cwd: Path) -> AgentTool:
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of lines to read",
+                },
+                "outline": {
+                    "type": "boolean",
+                    "description": (
+                        "For Python files, return a compact AST skeleton of classes, methods, "
+                        "and functions with line ranges instead of the full file."
+                    ),
+                },
+                "symbol": {
+                    "type": "string",
+                    "description": (
+                        "For Python files, extract a single top-level class/function or "
+                        "dotted ClassName.method_name (cannot be combined with outline=true)."
+                    ),
                 },
             },
             "required": ["path"],
@@ -655,16 +751,64 @@ def generate_unified_patch(path: str, old: str, new: str) -> str:
         )
     )
 
+def _apply_line_anchor_edit(
+    normalized_content: str,
+    arguments: Mapping[str, JSONValue],
+    path: str,
+) -> tuple[str, str] | None:
+    """Optional zero-echo edit mode: replace 1-based inclusive [startLine, endLine].
+
+    Validates `anchor` (if provided) against `startLine` to prevent stale line drift
+    without forcing the model to echo the entire replaced `oldText` (which is billed
+    at high output-token rates).
+    Returns `None` when line-anchor arguments are not supplied.
+    """
+    start_raw = arguments.get("startLine")
+    end_raw = arguments.get("endLine")
+    if start_raw is None and end_raw is None:
+        return None
+    if (
+        isinstance(start_raw, bool)
+        or not isinstance(start_raw, int)
+        or isinstance(end_raw, bool)
+        or not isinstance(end_raw, int)
+    ):
+        raise ToolInputError("startLine and endLine must both be integers.")
+    new_text = arguments.get("newText")
+    if not isinstance(new_text, str):
+        raise ToolInputError("newText must be a string when using startLine/endLine.")
+    anchor = arguments.get("anchor")
+    if anchor is not None and not isinstance(anchor, str):
+        raise ToolInputError("anchor must be a string when provided.")
+
+    lines = normalized_content.splitlines(keepends=True)
+    if start_raw < 1 or end_raw < start_raw or end_raw > len(lines):
+        raise ToolInputError(
+            f"Invalid line range {start_raw}-{end_raw} for {path} ({len(lines)} lines)."
+        )
+    if anchor and anchor not in lines[start_raw - 1]:
+        raise ToolInputError(
+            f"Anchor mismatch at line {start_raw} in {path}: "
+            f"expected substring {anchor!r}, got {lines[start_raw - 1].rstrip()!r}."
+        )
+    replacement = normalize_to_lf(new_text)
+    if replacement and not replacement.endswith("\n") and lines[end_raw - 1].endswith("\n"):
+        replacement += "\n"
+    updated = "".join(lines[: start_raw - 1]) + replacement + "".join(lines[end_raw:])
+    if updated == normalized_content:
+        raise ToolInputError(_no_change_error(path, 1))
+    return normalized_content, updated
+
+
 def create_edit_tool(*, cwd: Path) -> AgentTool:
     """Create the edit tool for exact, validated text replacement in one file."""
     async def execute(arguments: Mapping[str, JSONValue]) -> AgentToolResult:
-        # ① 容错归一：把模型的各种写法统一成 {path, edits: [{oldText, newText}]}
         prepared = _prepare_edit_arguments(arguments)
-        # ② 路径解析 + 越界拦截：相对路径锚定 cwd，resolve() 后必须仍在 cwd 内
-        # dict[str, JSONValue] 天然兼容 Mapping[str, JSONValue]，类型检查器自行推导，无需忽略
         path = _path_arg(prepared, "path", cwd=cwd)
-        # ③ 严格校验：edits 必须是非空数组，且每项都是带字符串 oldText/newText 的对象
-        edits = _edits_arg(prepared)
+        has_line_anchor = (
+            prepared.get("startLine") is not None or prepared.get("endLine") is not None
+        )
+        edits: list[dict[str, str]] = [] if has_line_anchor else _edits_arg(prepared)
 
         # ④ 存在性检查放在加锁前：能早失败就别占着锁
         if not path.exists():
@@ -683,23 +827,26 @@ def create_edit_tool(*, cwd: Path) -> AgentTool:
             original_ending = detect_line_ending(content)
             normalized = normalize_to_lf(content)
 
-            # 核心：四道校验 + 倒序替换，返回 (改前文本, 改后文本)
-            base_content, new_content = apply_edits_to_normalized_content(
-                normalized, edits, str(path)
-            )
-            # 写回：BOM 原样贴回 + 行尾还原成原文件风格（CRLF 不能被改成 LF）
+            if has_line_anchor:
+                anchor_result = _apply_line_anchor_edit(normalized, prepared, str(path))
+                assert anchor_result is not None
+                base_content, new_content = anchor_result
+                edit_count = 1
+            else:
+                base_content, new_content = apply_edits_to_normalized_content(
+                    normalized, edits, str(path)
+                )
+                edit_count = len(edits)
             final_content = bom + restore_line_endings(new_content, original_ending)
             path.write_bytes(final_content.encode("utf-8"))
 
-        # diff 在锁外算：只依赖内存里的字符串，不占临界区
         diff_text, first_changed_line = generate_diff_string(base_content, new_content)
         patch = generate_unified_patch(str(path), base_content, new_content)
         return AgentToolResult(
-            # content 进模型上下文（要计费），所以只报一句结果；细节全放 details
-            content=f"Successfully replaced {len(edits)} block(s) in {path}.",
+            content=f"Successfully replaced {edit_count} block(s) in {path}.",
             details={
                 "path": str(path),
-                "edits": len(edits),
+                "edits": edit_count,
                 "diff": diff_text,                            # ndiff 风格，给人看
                 "patch": patch,                               # unified diff，可直接 git apply
                 "first_changed_line": first_changed_line,     # UI 跳转到首个变更行
@@ -748,8 +895,24 @@ def create_edit_tool(*, cwd: Path) -> AgentTool:
                         "required": ["oldText", "newText"],
                     },
                 },
+                "startLine": {
+                    "type": "integer",
+                    "description": "1-based start line for zero-echo range replacement.",
+                },
+                "endLine": {
+                    "type": "integer",
+                    "description": "1-based inclusive end line for zero-echo range replacement.",
+                },
+                "anchor": {
+                    "type": "string",
+                    "description": "Expected substring on startLine to guard against drift.",
+                },
+                "newText": {
+                    "type": "string",
+                    "description": "Replacement text for startLine..endLine mode.",
+                },
             },
-            "required": ["path", "edits"],
+            "required": ["path"],
         },
         execute_fn=execute,    # 真正的执行体，签名必须匹配 ToolExecutor
     )
@@ -899,21 +1062,32 @@ def create_bash_tool(*, cwd: Path) -> AgentTool:
         )
 
         output = output_bytes.decode(errors="replace")
-        truncation = truncate_tail(
-            output, max_lines=DEFAULT_MAX_OUTPUT_LINES, max_bytes=DEFAULT_MAX_OUTPUT_BYTES
-        )
-        full_output_path: str | None = None
-        output_text = truncation.content or "(no output)"
-        if truncation.truncated:
-            full_output_path = _write_temp_output(output)
-            start_line = truncation.total_lines - truncation.output_lines + 1
-            end_line = truncation.total_lines
-            output_text += (
-                f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines}. "
-                f"Full output: {full_output_path}]"
-            )
-
         exit_code = process.returncode
+        was_distilled = False
+        full_output_path: str | None = None
+        if not timed_out and not cancelled:
+            distilled_output, was_distilled = distill_bash_output(command, output, exit_code)
+            if was_distilled:
+                full_output_path = _write_temp_output(output)
+                truncation = truncate_tail(
+                    distilled_output,
+                    max_lines=DEFAULT_MAX_OUTPUT_LINES,
+                    max_bytes=DEFAULT_MAX_OUTPUT_BYTES,
+                )
+                output_text = f"{truncation.content}\n\n[Full output: {full_output_path}]"
+        if not was_distilled:
+            truncation = truncate_tail(
+                output, max_lines=DEFAULT_MAX_OUTPUT_LINES, max_bytes=DEFAULT_MAX_OUTPUT_BYTES
+            )
+            output_text = truncation.content or "(no output)"
+            if truncation.truncated:
+                full_output_path = _write_temp_output(output)
+                start_line = truncation.total_lines - truncation.output_lines + 1
+                end_line = truncation.total_lines
+                output_text += (
+                    f"\n\n[Showing lines {start_line}-{end_line} of {truncation.total_lines}. "
+                    f"Full output: {full_output_path}]"
+                )
         status: str | None = None
         if timed_out:
             status = (
@@ -937,6 +1111,7 @@ def create_bash_tool(*, cwd: Path) -> AgentTool:
                 "cancelled": cancelled,
                 "duration_seconds": round(monotonic() - start, 3),
                 "truncated": truncation.truncated,
+                "distilled": was_distilled,
                 "full_output_path": full_output_path,
             },
         )

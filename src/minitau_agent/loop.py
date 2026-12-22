@@ -26,6 +26,7 @@ from minitau_agent.message import (
     ToolCall,
     ToolResultMessage,
 )
+from minitau_agent.observation_mask import mask_observations
 from minitau_agent.provider import CancellationToken, ModelProvider
 from minitau_agent.provider_events import (
     AssistantDoneEvent,
@@ -181,11 +182,12 @@ async def run_agent_loop(
 
             # provider调用
             assistant = None
+            outbound_messages, _saved_chars = mask_observations(_provider_context(messages))
             assistant_events = _assistant_events(
                 provider=provider,
                 model=model,
                 system=effective_system,
-                messages=_provider_context(messages),
+                messages=outbound_messages,
                 tools=tools,
                 signal=signal,
             )

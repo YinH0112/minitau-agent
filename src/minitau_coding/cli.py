@@ -230,6 +230,13 @@ def main(
         int | None,
         typer.Option("--context-window", help="Model context window size in tokens."),
     ] = None,
+    tui: Annotated[
+        bool,
+        typer.Option(
+            "--tui",
+            help="Launch the interactive Textual TUI (keeps the default CLI REPL unchanged).",
+        ),
+    ] = False,
 ) -> None:
     """ """
     if version:
@@ -275,6 +282,19 @@ def main(
     # 否则它可能把交互输入当成管道内容一次性读完。
     if sys.stdin is None or not sys.stdin.isatty():
         raise typer.BadParameter("Interactive mode requires a TTY; use --print for piped input.")
+
+    if tui:
+        run_tui_mode(
+            initial_prompt=positional_prompt or None,
+            provider_name=provider,
+            model_name=model,
+            self_improvement=SelfImprovementConfig(loop_guard, memory, verify),
+            cwd=working_directory,
+            resume=resume,
+            continue_latest=continue_latest,
+            context_window=context_window,
+        )
+        return
 
     run_interactive_mode(
         initial_prompt=positional_prompt or None,
@@ -394,6 +414,61 @@ async def _run_print_session(
             renderer.render(event)
 
     return renderer.finish()
+
+
+def run_tui_mode(
+    *,
+    initial_prompt: str | None,
+    provider_name: str | None,
+    model_name: str | None,
+    self_improvement: SelfImprovementConfig = DEFAULT_FEATURES,
+    cwd: Path,
+    resume: str | None,
+    continue_latest: bool,
+    context_window: int | None,
+) -> None:
+    """装载会话后启动 Textual TUI，保留原有命令行 REPL 不变。"""
+    from minitau_coding.tui import run_tui_app
+
+    manager = SessionManager(cwd)
+
+    async def run_and_close() -> None:
+        runtime = ProviderRuntime(manager.cwd, factory=create_provider)
+
+        def configure(name: str | None) -> str:
+            with catch_idle_interrupts():
+                return configure_provider(
+                    runtime, name, ask=input, ask_secret=getpass.getpass, show=typer.echo
+                )
+
+        try:
+            session, _provider = await _open_session(
+                manager=manager,
+                provider_name=provider_name,
+                model_name=model_name,
+                self_improvement=self_improvement,
+                context_window=context_window,
+                resume=resume,
+                continue_latest=continue_latest,
+                title=(initial_prompt or "")[:40],
+                runtime=runtime,
+                configure=configure,
+            )
+            await run_tui_app(
+                session,
+                manager,
+                provider_runtime=runtime,
+                initial_prompt=initial_prompt,
+            )
+        finally:
+            await runtime.aclose()
+
+    try:
+        asyncio.run(run_and_close())
+    except ConfigurationCancelled:
+        typer.echo("已取消启动配置。下次可直接运行 minitau，或用 --provider demo 离线体验。")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
 
 def run_interactive_mode(

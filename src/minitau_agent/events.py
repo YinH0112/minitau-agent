@@ -158,25 +158,58 @@ class PolicyWarningEvent(WireModel):
     message: str
 
 
+# type AgentEvent = Annotated[
+#     AgentStartEvent
+#     | AgentEndEvent
+#     | TurnStartEvent
+#     | TurnEndEvent
+#     | MessageStartEvent
+#     | MessageUpdateEvent
+#     | MessageEndEvent
+#     | ToolExecutionStartEvent
+#     | ToolExecutionUpdateEvent
+#     | ToolExecutionEndEvent
+#     | CompactionEndEvent
+#     | CompactionStartEvent
+#     | GuardTriggeredEvent
+#     | ExperienceRetrievedEvent
+#     | ExperienceSavedEvent
+#     | VerificationStartedEvent
+#     | VerificationResultEvent
+#     | VerificationRetryEvent
+#     | PolicyWarningEvent,
+#     Field(discriminator="type"),
+# ]
+#
+# #
 type AgentEvent = Annotated[
-    AgentStartEvent
-    | AgentEndEvent
-    | TurnStartEvent
-    | TurnEndEvent
-    | MessageStartEvent
-    | MessageUpdateEvent
-    | MessageEndEvent
-    | ToolExecutionStartEvent
-    | ToolExecutionUpdateEvent
-    | ToolExecutionEndEvent
-    | CompactionEndEvent
-    | CompactionStartEvent
-    | GuardTriggeredEvent
-    | ExperienceRetrievedEvent
-    | ExperienceSavedEvent
-    | VerificationStartedEvent
-    | VerificationResultEvent
-    | VerificationRetryEvent
-    | PolicyWarningEvent,
-    Field(discriminator="type"),
+    # ===== 一、生命周期事件（run_agent_loop 发出）=====
+    AgentStartEvent               # 一次 run_agent_loop 刚进入时（第 1 个事件，每次 prompt/continue 发 1 次）
+    | AgentEndEvent               # 整次循环收尾退出前（正常结束 / 出错 / 取消 / max_turns / Guard L3 停止 都会发）
+    | TurnStartEvent              # 每个推理回合开始时（第 1 轮在入口段发；第 2 轮起在内层循环开头发）
+    | TurnEndEvent                # 每个推理回合结束时（助手消息产完 + 本轮工具执行完后；或出错/超限时）
+
+    # ===== 二、消息流事件（run_agent_loop 发出，Harness 只在 MessageEnd 写盘）=====
+    | MessageStartEvent           # 一条消息刚进入视野时：UserMessage / 助手流开始 / 错误占位消息 / ToolResultMessage
+    | MessageUpdateEvent          # 助手流式生成过程中（每收到一个增量 chunk，如 text_delta / toolcall_delta，仅用于 UI 实时展示，不落盘）
+    | MessageEndEvent             # 一条消息完整定稿时（此时 Harness 才追加 MessageEntry 落盘，推进链尾 _last_entry_id）
+
+    # ===== 三、工具执行事件（run_agent_loop._execute_tool_call 发出）=====
+    | ToolExecutionStartEvent     # 本地真正开始调用某个工具前（带 tool_call_id / tool_name / args）
+    | ToolExecutionUpdateEvent    # 【协议预留】工具执行中的增量进度；当前 src/ 中尚未实际发出
+    | ToolExecutionEndEvent       # 本地工具执行完毕/报错/取消后（带完整 AgentToolResult 和 details；ExecutionTrace 只在此处记一步）
+
+    # ===== 四、上下文压缩事件（AgentHarness 发出）=====
+    | CompactionStartEvent        # 手动 /compact 或自动压缩真正开始请求摘要模型前
+    | CompactionEndEvent          # 压缩结束时（成功 / aborted=True 失败 / 手动无历史可压时 skipped=True；后两者可能不配对 Start）
+
+    # ===== 五、自我纠错闭环事件（CompositeExecutionPolicy / Verifier 发出）=====
+    | GuardTriggeredEvent         # 工具批执行后，LoopDetector 命中 LG-01..LG-04（L1 警告 / L2 反思 / L3 stopped=True 停止）
+    | ExperienceRetrievedEvent    # 检索项目经验完成时：source="task_start"（任务开场）或 "reflection"（Guard L2 触发反思检索）
+    | ExperienceSavedEvent        # finish_task 收尾，更新经验成败计数或提取新经验并成功写入 experiences.jsonl 后
+    | VerificationStartedEvent    # 开启 --verify 且规则命中需要验收时，在 start_task 建好验收清单后（source="rules" 或 "llm"）
+    | VerificationResultEvent     # 无 follow-up 收口时（或 retry_boundary 耗尽时），Verifier 跑完本地五态证据检查后
+    | VerificationRetryEvent      # Verification 发现 failed/pending/stale 且重试预算未耗尽，准备打回再修一轮时
+    | PolicyWarningEvent,         # 策略层软降级提示（如记忆文件不可用、跳过经验提取、辅助 LLM 失败改用本地规则等，不打断主流程）
+    Field(discriminator="type"),  # 按 JSON 里的 "type" 字段自动反序列化成上面 19 个具体类之一
 ]

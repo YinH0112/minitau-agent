@@ -5,9 +5,9 @@
 """
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 
-from minitau_agent.message import AssistantMessage, TextContent, ToolCall
+from minitau_agent.message import AssistantMessage, TextContent, TokenUsage, ToolCall
 from minitau_agent.provider_events import (
     AssistantDoneEvent,
     AssistantErrorEvent,
@@ -47,6 +47,39 @@ async def _end_active_block(
             content=block.text,
             partial=_snapshot(partial),
         )
+
+def _opt_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def _parse_token_usage(raw: object) -> TokenUsage | None:
+    if not isinstance(raw, Mapping):
+        return None
+    prompt_tokens = _opt_int(raw.get("prompt_tokens"))
+    completion_tokens = _opt_int(raw.get("completion_tokens"))
+    total_tokens = _opt_int(raw.get("total_tokens"))
+    cached_tokens: int | None = None
+    details = raw.get("prompt_tokens_details")
+    if isinstance(details, Mapping):
+        cached_tokens = _opt_int(details.get("cached_tokens"))
+    if cached_tokens is None:
+        cached_tokens = _opt_int(raw.get("prompt_cache_hit_tokens"))
+    if (
+        prompt_tokens is None
+        and completion_tokens is None
+        and total_tokens is None
+        and cached_tokens is None
+    ):
+        return None
+    return TokenUsage(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        cached_tokens=cached_tokens,
+    )
+
 
 def _finish_reason(value: str | None, *, has_tools: bool) -> str:
     """厂商 finish_reason 方言 -> minitau 三值。事实（有无 toolcall）优先于声明。"""
@@ -145,6 +178,7 @@ async def canonicalize_provider_stream(
             final.stop_reason = _finish_reason(  # type: ignore[assignment]
                 event.finish_reason, has_tools=bool(final.tool_calls)
             )
+            final.usage = _parse_token_usage(event.usage)
             yield AssistantDoneEvent(reason=final.stop_reason, message=final)  # type: ignore[arg-type]
             terminal = True
         elif isinstance(event, RawStreamError):

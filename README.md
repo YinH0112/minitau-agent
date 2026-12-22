@@ -4,6 +4,27 @@ MiniTau 是一个轻量、可观测、具备自我纠错与项目经验学习闭
 
 项目对照 tau 源码逐步实现，从消息协议、流式响应到工具调用、会话恢复、压缩与终端交互都可独立阅读和测试。已有 P8 搜索和工具注册功能继续可用。
 
+## 轻量重构与 Token 优化
+
+移除了 `jobs / watch / arena / mobile` 等重型扩展，聚焦单机 Coding Agent 的核心成本瓶颈。通过四项零 LLM、确定性机制降低多轮输入体量并提升 KV Prompt Cache 命中率：
+
+- **AST 骨架 / 符号读取**（`read` 的 `outline` / `symbol` 参数）与 **`pytest` / `ruff` / `mypy` 输出蒸馏**（保留精确汇总与失败诊断，完整原始输出落盘临时文件）。
+- **Observation Masking**（仅在出站请求投影 `effective_messages`，永不修改持久化历史与 JSONL）：折叠被后续修改覆盖的旧 `read` 和滑出窗口的旧大输出。
+- **KV Cache 对齐的系统提示词拆分**：固定 `messages[0]`，将 `[Memory]` / `[Loop Guard` / `[Verification]` 动态上下文追加为末尾 system 消息；同时在 `AssistantMessage.usage` 透传真实 `prompt_tokens` / `cached_tokens`。
+
+```powershell
+uv run python -m benchmarks.token_eval
+```
+
+| Config | Cumulative Input Tokens | Reduction vs A | messages[0] Invariant | Avg Prefix Match |
+| --- | ---: | ---: | ---: | ---: |
+| A. Baseline | 171,251 | 0.0% | 0.0% | 0.0% |
+| B. + AST Read & Bash Distill | 23,013 | 86.6% | 0.0% | 0.0% |
+| C. + Observation Mask | 14,485 | 91.5% | 0.0% | 0.0% |
+| D. + KV Cache System Split | 14,485 | 91.5% | 100.0% | 51.5% |
+
+[设计与权衡说明](docs/token-optimization.md) · [离线基准脚本](benchmarks/token_eval.py)
+
 ## 用三个离线实验看闭环如何工作
 
 ```powershell
@@ -350,14 +371,12 @@ P8 搜索验收通过 FakeProvider 驱动真实 CodingSession，验证 `glob →
 | 文档 | 内容 |
 | --- | --- |
 | [执行流程走读](docs/execution-flow.md) | 从 CLI 到模型流、工具与会话记录的数据流 |
-| [完整 Agent 学习路线](docs/agent-roadmap.md) | 后续工具、Skill、Hook、MCP、记忆与协作能力 |
 | [P6/P7 实施路线](docs/p6-p7-roadmap.md) | 会话编排与终端交互的阶段目标 |
 | [P6.6 模型切换说明](docs/p6.6-model-switch-implementation.md) | 模型配置持久化、恢复优先级与分支重放 |
 | [应用内 API 配置](docs/interactive-api-configuration.md) | 配置向导、供应商切换、凭据保存及设计原因 |
 | [P7.4 综合验收](docs/p7.4-end-to-end-acceptance.md) | 完整离线场景与验证方式 |
 | [P8 搜索与工具注册](docs/p8-search-tools-implementation.md) | 改动文件、设计原因、搜索语义、取消与数据流 |
 | [可靠性修复记录](docs/reliability-changes.md) | 取消、工具输出、持久化与错误处理的设计原因 |
-| [总体阶段计划](docs/roadmap.md) | 项目分阶段学习计划 |
 
 接下来的能力顺序为：
 

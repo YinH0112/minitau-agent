@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from minitau_agent.async_iterators import closing_async_iterator
@@ -21,6 +22,7 @@ from minitau_agent.provider_events import (
     AssistantErrorEvent,
     TextDeltaEvent,
 )
+from minitau_agent.tools import AgentTool
 
 COMPACTION_SYSTEM_PROMPT = (
     "You are a context summarization assistant. Your task is to read a conversation "
@@ -225,30 +227,51 @@ def _first_recent_index(
     # 注意：预算 30 和 60 会得到【相同】的 split=4，因为对齐步骤把它们
     #       吸附到了同一个 user 边界上。这是对齐带来的"粒度变粗"效果。
 
+CACHE_FORK_COMPACTION_PROMPT = (
+    "Do NOT call any tools and do NOT continue the conversation. "
+    "Summarize the conversation above concisely for another LLM to continue the work. "
+    "Organize it under these headings: Goal, Constraints, Completed, "
+    "In progress, Next steps, Key files. "
+    "Preserve exact file paths, function names, and error messages. "
+    "Omit a heading only when there is no relevant information."
+)
+
+
 async def run_compaction(
     *,
     provider: ModelProvider,
     model: str,
     messages: list[AgentMessage],
     signal: CancellationToken | None = None,
+    cache_fork_system: str | None = None,
+    cache_fork_tools: Sequence[AgentTool] | None = None,
 ) -> str:
-    """Request a compaction summary from the provider and return it."""
-    # 注意这里传入的 messages 是【待压缩的旧消息】，不是整个会话。
-    # 整个会话要经过 select_compaction_rows 挑出前缀后才送到这里。
-    # 把"待压缩的消息"变成"给摘要模型看的任务书"
-    prompt = build_compaction_prompt(messages)
+    """Request a compaction summary from the provider and return it.
 
-    # 摘要请求本身也是一次"对话"：只有一条用户消息，内容是要总结的对话 + 指令。
-    # 不带任何工具 —— 摘要模型不需要干活，只需要读和写。
-    summary_messages: list[AgentMessage] = [UserMessage(content=prompt)]
+    When `cache_fork_system` is supplied, the request reuses the exact warm
+    `system + tools + messages` prefix from the main loop and only appends a
+    trailing instruction message so server-side KV prompt caches hit (~0.1x).
+    """
+    if cache_fork_system is not None:
+        request_system = cache_fork_system
+        request_tools = list(cache_fork_tools or ())
+        summary_messages: list[AgentMessage] = [
+            *messages,
+            UserMessage(content=CACHE_FORK_COMPACTION_PROMPT),
+        ]
+    else:
+        prompt = build_compaction_prompt(messages)
+        request_system = COMPACTION_SYSTEM_PROMPT
+        request_tools = []
+        summary_messages = [UserMessage(content=prompt)]
     text_parts: list[str] = []
     final_text: str | None = None
 
     source = provider.stream_response(
         model=model,
-        system=COMPACTION_SYSTEM_PROMPT,
+        system=request_system,
         messages=summary_messages,
-        tools=[],
+        tools=request_tools,
         signal=signal,
     )
     # 摘要失败、取消或调用方中断时，先等待 Provider 流关闭，再决定是否更新历史。

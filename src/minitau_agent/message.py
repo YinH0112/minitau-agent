@@ -46,6 +46,13 @@ class UserMessage(WireModel):
     def text(self) -> str:
         return self.content
 
+class TokenUsage(WireModel):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    cached_tokens: int | None = None
+
+
 class AssistantMessage(WireModel):
     role: Literal["assistant"] = "assistant"
     content: list[TextContent | ToolCall] = Field(default_factory=list)
@@ -59,6 +66,7 @@ class AssistantMessage(WireModel):
         "aborted",
     ] = "stop"
     error_message: str | None = None
+    usage: TokenUsage | None = None
     timestamp: int = Field(default_factory=current_timestamp_ms)
 
     @model_validator(mode="before")

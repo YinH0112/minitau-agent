@@ -135,6 +135,21 @@ def _tool_to_openai(tool: AgentTool) -> dict[str, JSONValue]:
     }
 
 
+_DYNAMIC_SYSTEM_MARKERS = ("\n\n[Memory]", "\n\n[Loop Guard", "\n\n[Verification]")
+
+
+def _split_system_prompt(system: str) -> tuple[str, str]:
+    """Split invariant base system prompt from trailing dynamic runtime context."""
+    split_at: int | None = None
+    for marker in _DYNAMIC_SYSTEM_MARKERS:
+        idx = system.find(marker)
+        if idx != -1 and (split_at is None or idx < split_at):
+            split_at = idx
+    if split_at is None:
+        return system, ""
+    return system[:split_at], system[split_at + 2 :]
+
+
 def _build_chat_payload(
     *,
     model: str,
@@ -143,13 +158,20 @@ def _build_chat_payload(
     tools: list[AgentTool],
 ) -> dict[str, JSONValue]:
     """组装最终发给 HTTP POST 请求的整个 JSON Payload 字典"""
+    base_system, dynamic_suffix = _split_system_prompt(system)
+    wire_messages: list[JSONValue] = [
+        _system_message(base_system),
+        *_messages_to_openai_chat(messages),
+    ]
+    if dynamic_suffix:
+        wire_messages.append(_system_message(dynamic_suffix))
     payload: dict[str, JSONValue] = {
         "model": model,
         "stream": True,
-        "messages": [
-            _system_message(system),
-            *_messages_to_openai_chat(messages),
-        ],
+        "messages": wire_messages,
+
+
+
         # 请求最后一块带 usage 的 chunk（5.2 解析器已支持其空 choices 形态）
         "stream_options": {"include_usage": True},
     }
